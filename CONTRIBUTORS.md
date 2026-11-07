@@ -1,0 +1,4 @@
+- [Susan Howard (Earth & Space Research)](https://www.esr.org/staff/susan-l-howard/)
+- [Laurie Padman (Earth & Space Research)](https://www.esr.org/staff/laurence-padman/)
+- [Matt Siegfried (Colorado School of Mines)](https://geophysics.mines.edu/project/siegfried-matthew/)
+- [Tyler Sutterley (University of Washington)](http://psc.apl.uw.edu/people/investigators/tyler-sutterley/)
