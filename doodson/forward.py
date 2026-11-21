@@ -27,6 +27,7 @@ PROGRAM DEPENDENCIES:
     model.py: base classes for hydrodynamic tide modeling
 
 UPDATE HISTORY:
+    Updated 11/2026: add nodal corrections for time stepping
     Updated 11/2026: move linear operators to the base model class
         fix the Crank-Nicolson scheme and add astronomical forcing
         add open boundary conditions for multiple constituents
@@ -43,6 +44,7 @@ import numpy as np
 import scipy.sparse
 import scipy.sparse.linalg
 import xarray as xr
+import pyTMD.constituents
 from doodson.model import CGrid, BaseModel
 
 __all__ = ["ForwardModel"]
@@ -113,7 +115,7 @@ class ForwardModel(BaseModel):
         Parameters
         ----------
         t0: float, default 0.0
-            initial time in seconds
+            initial time in seconds since epoch
         u0: np.ndarray, default np.zeros((ny, nx))
             initial transports in the x-direction (m\ :sup:`2`/s)
         v0: np.ndarray, default np.zeros((ny, nx))
@@ -122,6 +124,11 @@ class ForwardModel(BaseModel):
             initial height field (m)
         ob: dict, default {}
             complex elevations at open boundary nodes for each constituent
+        epoch: str, np.datetime64 or None, default None
+            Date and time (UTC) at model time zero
+
+            If None: astronomical arguments are zero at the
+            initialization and nodal corrections are neglected
         """
         # default initial conditions
         kwargs.setdefault("t0", 0.0)
@@ -129,8 +136,11 @@ class ForwardModel(BaseModel):
         kwargs.setdefault("v0", np.zeros((self.ny, self.nx)))
         kwargs.setdefault("z0", np.zeros((self.ny, self.nx)))
         kwargs.setdefault("ob", {})
+        kwargs.setdefault("epoch", None)
         # time variable
         self.t = np.float64(kwargs["t0"])
+        # model time zero in Modified Julian days
+        self.epoch = self._mjd_epoch(kwargs["epoch"])
         # complete state vector
         state = np.r_[
             np.ravel(kwargs["u0"]),
@@ -157,6 +167,52 @@ class ForwardModel(BaseModel):
         # setup the model operators and the model
         self._factorize()
         return self
+
+    @staticmethod
+    def _mjd_epoch(epoch) -> float | None:
+        """Converts an epoch into days since 1858-11-17T00:00:00"""
+        if epoch is not None:
+            # Modified Julian Day of the tide epoch (1992-01-01T00:00:00)
+            mjd_tide = 48622.0
+            # find number of seconds between epochs
+            epoch1 = np.datetime64(epoch, "ns")
+            epoch2 = np.datetime64("1992-01-01T00:00:00", "ns")
+            delta_time = (epoch1 - epoch2) / np.timedelta64(1, "s")
+            # return the modified Julian day of the epoch
+            return mjd_tide + delta_time / 86400.0
+
+    def _nodal_modulation(self, t: float, c: str | list) -> np.ndarray:
+        r"""
+        Constituent complex phase factors incorporating nodal corrections
+        :math:`f` and :math:`u` :cite:p:`Egbert:2002ge,Ray:2014fu`
+
+        Parameters
+        ----------
+        t: float
+            model time (seconds)
+        c: str or list
+            tidal constituent ID(s)
+
+        Returns
+        -------
+        phase: np.ndarray
+            complex phase factor for each constituent
+        """
+        c = [c] if isinstance(c, str) else list(c)
+        # Modified Julian Day of the model time
+        MJD = self.epoch + np.atleast_1d(t / 86400.0)
+        # astronomical arguments (degrees) and nodal corrections
+        pu, pf, G = pyTMD.constituents.arguments(
+            MJD, c, corrections=self.corrections
+        )
+        th = np.radians(G[0, :]) + pu[0, :]
+        return pf[0, :] * np.exp(1j * th)
+
+    def _phase(self, t: float) -> np.ndarray:
+        """Complex phase factors for each constituent at a given time"""
+        if self.epoch is None:
+            return np.exp(1j * self._omega * t)
+        return self._nodal_modulation(t, self.constituents)
 
     def _factorize(self):
         """Initialize the linear system of equations"""
@@ -205,7 +261,7 @@ class ForwardModel(BaseModel):
         """
         if len(self.constituents) == 0:
             return np.zeros(len(self.imask))
-        phase = np.exp(1j * self._omega * t)
+        phase = self._phase(t)
         return self._ramp(t) * np.real(self._F @ phase)
 
     def boundary(self, t: float) -> np.ndarray:
@@ -219,7 +275,7 @@ class ForwardModel(BaseModel):
         """
         if len(self.constituents) == 0:
             return np.zeros(len(self._iob))
-        phase = np.exp(1j * self._omega * t)
+        phase = self._phase(t)
         return self._ramp(t) * np.real(self._ob @ phase)
 
     def _nonlinear_terms(self) -> np.ndarray:
@@ -267,8 +323,9 @@ class ForwardModel(BaseModel):
 
     def _accumulate(self):
         """Add the current state to the harmonic analysis"""
-        th = self._omega * self.t
-        basis = np.r_[1.0, np.cos(th), np.sin(th)]
+        phase = self._phase(self.t)
+        # calculate basis functions
+        basis = np.r_[1.0, phase.real, phase.imag]
         self._G += np.outer(basis, basis)
         self._R += np.outer(basis, self._s)
         self._nh += 1

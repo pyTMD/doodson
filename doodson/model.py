@@ -43,6 +43,8 @@ PROGRAM DEPENDENCIES:
     spatial.py: utilities for working with geospatial data
 
 UPDATE HISTORY:
+    Updated 11/2026: read amplitudes from Cartwright-Tayler-Edden tables
+        for constituents not included in the original tables
     Updated 11/2026: merge c-grid class into this module
         allow spatially variable quadratic drag coefficients
         add bathymetry and masks for u and v nodes
@@ -55,13 +57,15 @@ UPDATE HISTORY:
 
 from __future__ import annotations
 
+import functools
 import pyproj
 import numpy as np
 import scipy.sparse
 import scipy.sparse.linalg
 import xarray as xr
 import pyTMD.constituents
-from pyTMD.earth import EarthDatum
+import pyTMD.earth
+import pyTMD.math
 from pyTMD.spatial import scale_factors
 from pyTMD.utilities import reify
 
@@ -373,7 +377,7 @@ class CGrid:
     @property
     def _ellipsoid(self):
         """Ellipsoidal parameters based on user definitions"""
-        return EarthDatum(
+        return pyTMD.earth.EarthDatum(
             ellipsoid=None,
             a_axis=self.a_axis,
             flat=self.flat,
@@ -512,6 +516,8 @@ class BaseModel:
         Finite difference grid with bathymetry
     constituents: list, default []
         Tidal constituent IDs
+    corrections: str, default 'OTIS'
+        Use astronomical calculations from OTIS, FES or GOT models
     beta: float, default 0.10
         scaling factor for load tides and self attraction effects
     c_drag: float or np.ndarray, default 0.003
@@ -563,6 +569,8 @@ class BaseModel:
             constituents = [constituents]
         assert isinstance(constituents, (list, tuple, np.ndarray))
         self.constituents = list(constituents)
+        # convention for astronomical arguments and nodal corrections
+        self.corrections = kwargs.get("corrections", "OTIS")
         # model parameters and constants
         # load tide and self attraction scaling factor
         self.beta = 0.10
@@ -602,14 +610,17 @@ class BaseModel:
         self.__validate__()
 
     # PURPOSE: load constituent parameters
-    def constituent_parameters(self, c: str):
+    def constituent_parameters(self, c: str, **kwargs):
         """
         Loads parameters for a given tidal constituent
+        :cite:p:`Egbert:2002ge,Ray:2014fu,Ray:2017jx`
 
         Parameters
         ----------
         c: str
             tidal constituent ID
+        kwargs: dict
+            Keyword arguments for called functions
 
         Returns
         -------
@@ -620,11 +631,55 @@ class BaseModel:
         omega: float
             angular frequency of constituent (radians)
         alpha: float
-            load love number of tidal constituent
+            tilt factor of tidal constituent
         species: float
             spherical harmonic dependence of quadrupole potential
         """
-        return pyTMD.constituents._constituent_parameters(c)
+        # set default keyword arguments
+        kwargs.setdefault("corrections", self.corrections)
+        # will update amplitude if using different corrections or unavailable
+        amplitude = 0
+        # default to using parametrized tables
+        if kwargs["corrections"] in ("OTIS", "ATLAS", "TMD3", "netcdf"):
+            # equilibrium amplitude from table
+            amp, phase, omega, alpha, species = (
+                pyTMD.constituents._constituent_parameters(c)
+            )
+            # convert from the TMD latitude functions to associated
+            # Legendre functions (with the Condon-Shortley phase)
+            scale_factors = np.array([-1.0, -2.0 / 3.0, 1.0 / 3.0])
+            amplitude = amp * scale_factors[species] if (species <= 2) else 0.0
+        # if using a different set of corrections or a constituent
+        # that is not available in the parametrized table
+        if amplitude == 0:
+            # Doodson coefficients for the constituent
+            coef = pyTMD.constituents.coefficients_table([c], **kwargs)
+            # spherical harmonic degree and order
+            species = int(coef[0, 0])
+            degree = 2 if (species <= 2) else int(species)
+            # equilibrium amplitude from Cartwright-Tayler-Edden tables
+            Hs1 = _equilibrium_amplitude(degree, coef[:, 0])
+            # Schmidt semi-normalization and degree-dependent normalization
+            norm = pyTMD.math._legendre_norm(degree, species)
+            dfactor = np.sqrt((2.0 * degree + 1.0) / (4.0 * np.pi))
+            # variable for multiples of 90 degrees (Ray technical note 2017)
+            # full expansion of Equilibrium Tide includes some negative cosine
+            # terms and some sine terms (Pugh and Woodworth, 2014)
+            k = -1.0 * np.mod(degree + species, 2)
+            sign = np.rint(np.cos(np.radians(90.0) * (coef[6, 0] - k)))
+            # convert to the convention of the astronomical arguments
+            # (phase constants) and the associated Legendre functions
+            amplitude = norm * dfactor * sign * Hs1
+            # angular frequency from the Doodson coefficients
+            (omega,) = pyTMD.constituents.frequency(c, **kwargs)
+            # body tide Love numbers for degree
+            if degree == 2:
+                hl, kl, ll = pyTMD.earth.love_numbers(omega)
+            else:
+                hl, kl, ll = pyTMD.earth.degree_love_numbers(degree)
+            # tilt factor: response with respect to the solid earth
+            alpha = 1.0 + kl - hl
+        return (amplitude, 0.0, omega, alpha, species)
 
     # PURPOSE: calculate the astronomical tide generating potential
     # converted to an equilibrium tide elevation
@@ -656,20 +711,19 @@ class BaseModel:
         # no time dependence of astronomical forcing
         ph = 0.0
 
-        # calculate potential for constituent
-        zeta = alpha * amp * np.exp(1j * phi_z * species + 1j * ph)
-
-        # calculate latitudinal dependence of potential
-        # for a given spherical harmonic dependence
-        if species == 1:
-            # diurnal species
-            zeta *= 2.0 * np.sin(th_z) * np.cos(th_z)
-        elif species == 2:
-            # semidiurnal species
-            zeta *= np.sin(th_z) ** 2
+        # calculate associated Legendre polynomials
+        if species in (0, 1, 2):
+            # degree-2 constituents
+            Plm = pyTMD.math._assoc_legendre(2, species, np.cos(th_z))
+        elif np.abs(amp) > 0.0:
+            # higher degree potential
+            degree = int(species)
+            Plm = pyTMD.math._assoc_legendre(degree, species, np.cos(th_z))
         else:
-            # long-period species
-            zeta *= -0.5 * (3.0 * np.cos(th_z) ** 2 - 1.0)
+            # no potential (e.g. overtides)
+            Plm = np.zeros_like(th_z)
+        # calculate potential for constituent
+        zeta = alpha * amp * Plm * np.exp(1j * phi_z * species + 1j * ph)
         # return the generating potential and the angular frequency
         return (zeta, omega)
 
@@ -1222,3 +1276,42 @@ class BaseModel:
 
     def __setitem__(self, key, value):
         setattr(self, key, value)
+
+
+@functools.cache
+def _parse_tide_potential_table() -> np.ndarray:
+    """Read Cartwright-Tayler-Edden tide potential table"""
+    table = pyTMD.constituents._cte1973_table
+    return pyTMD.constituents._parse_tide_potential_table(table)
+
+
+def _equilibrium_amplitude(degree: int, coef: np.ndarray) -> float:
+    """
+    Equilibrium tide amplitude for a constituent from the
+    Cartwright-Tayler-Edden tables
+
+    Parameters
+    ----------
+    degree: int
+        Spherical harmonic degree of the constituent
+    coef: np.ndarray
+        Doodson coefficients of the constituent
+
+    Returns
+    -------
+    Hs1: float
+        amplitude of the equilibrium tide (meters)
+    """
+    CTE = _parse_tide_potential_table()
+    valid = CTE["l"] == degree
+    for i, key in enumerate(["tau", "s", "h", "p", "n", "pp"]):
+        valid &= CTE[key] == int(coef[i])
+    if not np.any(valid):
+        return 0.0
+    # find maximum amplitude for any constituents with
+    # a matching Doodson coefficients
+    amplitude = np.abs(CTE["Hs1"][valid])
+    sign = np.sign(CTE["Hs1"][valid])
+    i = np.argmax(amplitude)
+    Hs1 = sign[i] * amplitude[i]
+    return Hs1
