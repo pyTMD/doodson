@@ -194,6 +194,8 @@ class CGrid:
         """
         from pyTMD.spatial import scale_factors
 
+        # get PROJ4 parameters for dataset projection
+        crs = self.crs.to_dict()
         # Get the latitude and longitude of grid cells
         longitude, latitude = self.get_latlon(x, y)
         # calculate areas based on the coordinate reference system
@@ -221,17 +223,13 @@ class CGrid:
             # convert the step sizes to meters
             dy = M * dth
             dx = N * np.sin(th) * dphi
-        elif self.is_stereographic:
+        elif self.is_stereographic and crs.get("lat_ts") is not None:
             # stereographic projection
             # latitude of true scale for the scaling factors
-            reference_latitude = self._cf.get(
-                "standard_parallel",
-                self._cf.get("latitude_of_projection_origin", 90.0),
-            )
             ps_scale = scale_factors(
                 latitude,
                 flat=self.flat,
-                reference_latitude=reference_latitude,
+                reference_latitude=crs.get("lat_ts"),
                 metric="distance",
             )
             # calculate the step sizes in meters
@@ -363,6 +361,30 @@ class CGrid:
         shifted = np.roll(field, 1, axis=0)
         shifted[0, :] = fill
         return shifted
+
+    def _east(self, field: np.ndarray, fill: float = 0.0):
+        """Shift a field on the zeta grid to get the eastern neighbor"""
+        shifted = np.roll(field, -1, axis=1)
+        if not self.is_global:
+            shifted[:, -1] = fill
+        return shifted
+
+    def _north(self, field: np.ndarray, fill: float = 0.0):
+        """Shift a field on the zeta grid to get the northern neighbor"""
+        shifted = np.roll(field, -1, axis=0)
+        shifted[-1, :] = fill
+        return shifted
+
+    @reify
+    def meridian_convergence(self) -> np.ndarray:
+        """
+        Meridian convergence at zeta nodes (radians)
+        """
+        if self.is_geographic:
+            return np.zeros(self.shape)
+        lon, lat = self.get_latlon(self.x_z, self.y_z)
+        factors = pyproj.Proj(self.crs).get_factors(lon, lat)
+        return np.radians(factors.meridian_convergence)
 
     @property
     def mask_u(self) -> np.ndarray:
@@ -1305,6 +1327,61 @@ class BaseModel:
         else:
             self.kappa = power * kappa + (1.0 - power) * self.kappa
         return self.kappa
+
+    def centered(self, U: np.ndarray, V: np.ndarray) -> tuple:
+        """
+        Average transports from the cell faces to the cell centers
+        (zeta nodes)
+
+        Parameters
+        ----------
+        U: np.ndarray
+            transports at u nodes
+        V: np.ndarray
+            transports at v nodes
+
+        Returns
+        -------
+        Uz: np.ndarray
+            transports in the x-direction at zeta nodes
+        Vz: np.ndarray
+            transports in the y-direction at zeta nodes
+        """
+        # average transports from western/eastern and
+        # southern/northern faces to zeta nodes
+        Uz = 0.5 * (U + self.grid._east(U))
+        Vz = 0.5 * (V + self.grid._north(V))
+        # reduce to only valid (wet) cells
+        wet = self.grid.mask_z.astype(bool)
+        return np.where(wet, Uz, np.nan), np.where(wet, Vz, np.nan)
+
+    def rotated(self, U, V) -> tuple:
+        """
+        Rotate transports to zonal (eastward) and meridional
+        (northward) components at zeta nodes
+
+        Parameters
+        ----------
+        U: np.ndarray
+            transports at u nodes
+        V: np.ndarray
+            transports at v nodes
+
+        Returns
+        -------
+        Ueast: np.ndarray
+            zonal transports at zeta nodes
+        Vnorth: np.ndarray
+            meridional transports at zeta nodes
+        """
+        # get the centered transports
+        Uz, Vz = self.centered(U, V)
+        # meridian convergence at zeta nodes
+        gamma = self.grid.meridian_convergence
+        # rotate from grid to cardinal directions (geographic)
+        Ueast = Uz * np.cos(gamma) + Vz * np.sin(gamma)
+        Vnorth = -Uz * np.sin(gamma) + Vz * np.cos(gamma)
+        return Ueast, Vnorth
 
     def _expand(self, s: np.ndarray) -> np.ndarray:
         """Expand a state vector at valid nodes to the full grid"""
