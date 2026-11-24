@@ -126,6 +126,7 @@ The nodes for *both* transports and currents are denoted as ``u`` and ``v`` node
 
     The transports are in the *grid* x and y directions.
     For projected grids (such as polar stereographic), they are **not** rotated to be zonal and meridional.
+    Functions to perform these rotations are available in the model class.
 
 Spatial Coordinates
 ===================

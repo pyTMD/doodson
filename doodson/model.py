@@ -1162,6 +1162,91 @@ class BaseModel:
         )
         return L
 
+    @reify
+    def _nonlinear_operators(self) -> dict:
+        """
+        Create operators for the nonlinear terms :cite:p:`Primeau:2007ie`
+        """
+        ops = self._operators
+        S = self._shifts
+        I = self._identity
+        m = self.grid._metrics
+        # node masks
+        mask_z = self.grid.mask_z.flatten()
+        mask_u = self.grid.mask_u.flatten()
+        mask_v = self.grid.mask_v.flatten()
+        mu, mv = self.d0(mask_u), self.d0(mask_v)
+        nl = {}
+        # average elevations from zeta nodes to u and v nodes
+        nl["Azu"] = (mu @ (0.5 * (I + S["W"]))).tocsr()
+        nl["Azv"] = (mv @ (0.5 * (I + S["S"]))).tocsr()
+        # gradients of zeta-node fields at u and v nodes
+        nl["Gx"] = (mu @ ops["Gx"]).tocsr()
+        nl["Gy"] = (mv @ ops["Gy"]).tocsr()
+        # average transports from u and v nodes to zeta nodes
+        # (using only the interior faces of open boundary cells)
+        wu = np.full(self.size, 0.5)
+        wv = np.full(self.size, 0.5)
+        if self.has_ob:
+            nu = (I + S["E"]) @ mask_u.astype(np.float64)
+            nv = (I + S["N"]) @ mask_v.astype(np.float64)
+            wu[self._iob] = self._inverse(nu[self._iob])
+            wv[self._iob] = self._inverse(nv[self._iob])
+        nl["Auz"] = (self.d0(wu) @ (I + S["E"]) @ mu).tocsr()
+        nl["Avz"] = (self.d0(wv) @ (I + S["N"]) @ mv).tocsr()
+        # average transports to the southwestern corner of each cell
+        nl["Auc"] = (0.5 * (I + S["S"]) @ mu).tocsr()
+        nl["Avc"] = (0.5 * (I + S["W"]) @ mv).tocsr()
+        # water column thickness at corners (average of wet cells)
+        Ac = I + S["W"] + S["S"] + S["S"] @ S["W"]
+        count = Ac @ mask_z.astype(np.float64)
+        nl["Hc"] = (Ac @ self.H.flatten()) * self._inverse(count)
+        # derivatives of corner fields at u (y) and v (x) nodes
+        idy = self.d0(self._inverse(m["u"]["dy"]))
+        idx = self.d0(self._inverse(m["v"]["dx"]))
+        nl["Dcu"] = (mu @ idy @ (S["N"] - I)).tocsr()
+        nl["Dcv"] = (mv @ idx @ (S["E"] - I)).tocsr()
+        # transports at u and v nodes for the drag magnitudes
+        nl["Avu"] = (mu @ ops["Avu"] @ mv).tocsr()
+        nl["Auv"] = (mv @ ops["Auv"] @ mu).tocsr()
+        # quadratic drag coefficients at u and v nodes
+        nl["cu"], nl["cv"] = self._quadratic_drag()
+        # (reduced) gravity at u and v nodes
+        nl["gu"] = (1.0 - self.beta) * self._gravity("u").flatten()
+        nl["gv"] = (1.0 - self.beta) * self._gravity("v").flatten()
+        return nl
+
+    def _nonlinear_terms(
+        self,
+        state: np.ndarray,
+    ) -> np.ndarray:
+        r"""
+        Nonlinear terms of the shallow water equations for a real state
+
+        Parameters
+        ----------
+        state: np.ndarray
+            real state vector on the full grid
+
+        Returns
+        -------
+        N: np.ndarray
+            nonlinear tendencies for the complete state vector
+        """
+        nl = self._nonlinear_operators
+        n = self.size
+        U, V, z = state[:n], state[n : 2 * n], state[2 * n :]
+        Nu, Nv = np.zeros(n), np.zeros(n)
+        # quadratic bottom drag: -c_d |U| U / D^2
+        Du, Dv = self.Hu.flatten(), self.Hv.flatten()
+        # speeds
+        speed_u = np.hypot(U, nl["Avu"] @ V)
+        speed_v = np.hypot(nl["Auv"] @ U, V)
+        # include quadratic drag terms
+        Nu -= nl["cu"] * speed_u * U * self._inverse(Du**2)
+        Nv -= nl["cv"] * speed_v * V * self._inverse(Dv**2)
+        return np.r_[Nu, Nv, np.zeros(n)]
+
     def _forcing(self, c: str) -> np.ndarray:
         """
         Calculate the forcing for a tidal constituent using the discrete

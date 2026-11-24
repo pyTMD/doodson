@@ -238,15 +238,6 @@ class ForwardModel(BaseModel):
         # function for solving the sparse linear system
         self.solver = scipy.sparse.linalg.factorized(A.tocsc())
         self.rhs = B.tocsr()
-        # averaging operators for the quadratic drag
-        if self.bottom_drag in ("implicit", "explicit"):
-            ops = self._operators
-            mask_u = self.grid.mask_u.flatten()
-            mask_v = self.grid.mask_v.flatten()
-            self._Avu = (self.d0(mask_u) @ ops["Avu"] @ self.d0(mask_v)).tocsr()
-            self._Auv = (self.d0(mask_v) @ ops["Auv"] @ self.d0(mask_u)).tocsr()
-            # quadratic drag coefficients at u and v nodes
-            self._cu, self._cv = self._quadratic_drag()
 
     def _ramp(self, t: float) -> float:
         """Ramp function for the forcing"""
@@ -281,22 +272,6 @@ class ForwardModel(BaseModel):
         phase = self._phase(t)
         return self._ramp(t) * np.real(self._ob @ phase)
 
-    def _nonlinear_terms(self) -> np.ndarray:
-        """Calculate the explicit quadratic bottom drag terms"""
-        state = self.state
-        n = self.size
-        U, V = state[:n], state[n : 2 * n]
-        Hu = self.Hu.flatten()
-        Hv = self.Hv.flatten()
-        # transports at u and v nodes
-        Vu = self._Avu @ V
-        Uv = self._Auv @ U
-        # quadratic drag on transports: c_d |U| U / H^2
-        tau_x = -self._cu * np.hypot(U, Vu) * U * self._inverse(Hu**2)
-        tau_y = -self._cv * np.hypot(Uv, V) * V * self._inverse(Hv**2)
-        N = np.r_[tau_x, tau_y, np.zeros(n)]
-        return N[self.imask]
-
     def _drag_damping(self) -> np.ndarray:
         """
         Calculate the split-implicit damping factors for the
@@ -307,12 +282,13 @@ class ForwardModel(BaseModel):
         U, V = state[:n], state[n : 2 * n]
         Hu = self.Hu.flatten()
         Hv = self.Hv.flatten()
+        nl = self._nonlinear_operators
         # transports at u and v nodes
-        Vu = self._Avu @ V
-        Uv = self._Auv @ U
+        Vu = nl["Avu"] @ V
+        Uv = nl["Auv"] @ U
         # linearized quadratic drag rates: c_d |U| / H^2
-        ku = self._cu * np.hypot(U, Vu) * self._inverse(Hu**2)
-        kv = self._cv * np.hypot(Uv, V) * self._inverse(Hv**2)
+        ku = nl["cu"] * np.hypot(U, Vu) * self._inverse(Hu**2)
+        kv = nl["cv"] * np.hypot(Uv, V) * self._inverse(Hv**2)
         # implicit damping factors (no damping of elevations)
         D = 1.0 / (1.0 + self.dt * np.r_[ku, kv, np.zeros(n)])
         return D[self.imask]
@@ -370,7 +346,10 @@ class ForwardModel(BaseModel):
         b += (self.dt / 2.0) * (self.forcing(t0) + self.forcing(t1))
         # add the explicit quadratic drag terms at the previous time step
         if self.bottom_drag == "explicit":
-            b += self.dt * self._nonlinear_terms()
+            N = self._nonlinear_terms(
+                self.state,
+            )
+            b += self.dt * N[self.imask]
         # enforce the boundary conditions at the next time step
         if self.has_ob:
             b[self._iob_state] = self.boundary(t1)
