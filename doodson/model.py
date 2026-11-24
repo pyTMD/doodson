@@ -105,7 +105,7 @@ class CGrid:
         Geocentric Gravitational Constant (m\ :sup:`3`/s\ :sup:`2`)
     gamma: float, default 9.80665
         standard gravitational acceleration (m/s\ :sup:`2`)
-    omega: float, default 7.292115e-5
+    Omega: float, default 7.292115e-5
         average angular rotation rate of the Earth (radians/s)
     assume_spherical: bool, default True
         use a spherical Earth for the step sizes of geographic grids
@@ -133,7 +133,7 @@ class CGrid:
         # (World Meteorological Organization)
         self.gamma = 9.80665
         # average angular rotation rate of the Earth [rad/s]
-        self.omega = 7292115e-11
+        self.Omega = 7292115e-11
         # use a spherical Earth for geographic step sizes
         self.assume_spherical = True
         # set optional fields or redefine constants
@@ -463,7 +463,7 @@ class CGrid:
             a_axis=self.a_axis,
             flat=self.flat,
             GM=self.GM,
-            omega=self.omega,
+            omega=self.Omega,
         )
 
     @property
@@ -610,7 +610,7 @@ class CGrid:
         assert isinstance(self.a_axis, (int, float))
         assert isinstance(self.flat, (int, float))
         assert isinstance(self.GM, (int, float))
-        assert isinstance(self.omega, (int, float))
+        assert isinstance(self.Omega, (int, float))
         assert isinstance(self.assume_spherical, bool)
 
     def __str__(self):
@@ -653,6 +653,12 @@ class BaseModel:
         scaling factor for load tides and self attraction effects
     sal: dict, xr.Dataset or NoneType, default None
         complex self-attraction and loading (SAL) elevations at zeta nodes
+    bottom_drag: str, default "linear"
+        method for applying the bottom drag term
+
+        - ``'linear'``: linear drag
+        - ``'implicit'``: quadratic bottom drag (split-implicit step)
+        - ``'explicit'``: quadratic bottom drag (explicit right-hand side term)
     c_drag: float or np.ndarray, default 0.003
         non-dimensional quadratic bottom drag coefficient
         :cite:p:`Bowden:1952jm`
@@ -685,8 +691,6 @@ class BaseModel:
         open boundary mask at zeta nodes
     dt: float, default 30.0
         time step in seconds
-
-    .. |beta|    unicode:: U+03B2 .. GREEK SMALL LETTER BETA
     """
 
     def __init__(self, grid: CGrid, constituents: list = [], **kwargs):
@@ -709,6 +713,8 @@ class BaseModel:
         self.beta = 0.10
         # self-attraction and loading elevations for each constituent
         self.sal = None
+        # treatment of bottom drag
+        kwargs.setdefault("bottom_drag", "linear")
         # non-dimensional quadratic bottom drag coefficient
         # ranges from 0.0025 to 0.003 [Bowden and Fairbairn, 1952]
         self.c_drag = 0.003
@@ -840,8 +846,6 @@ class BaseModel:
         -------
         zeta: np.ndarray
             complex equilibrium tide elevation at zeta nodes (m)
-        omega: float
-            angular frequency of constituent (radians/s)
         """
         # longitudes and latitudes for zeta nodes
         lon_z, lat_z = self.grid.get_latlon(self.grid.x_z, self.grid.y_z)
@@ -867,8 +871,8 @@ class BaseModel:
             Plm = np.zeros_like(th_z)
         # calculate potential for constituent
         zeta = alpha * amp * Plm * np.exp(1j * lmda_z * species + 1j * ph)
-        # return the generating potential and the angular frequency
-        return (zeta, omega)
+        # return the generating potential
+        return zeta
 
     def d0(self, M: np.ndarray):
         """Converts a vector or matrix to a sparse diagonal matrix
@@ -972,6 +976,11 @@ class BaseModel:
         """Water column thickness at v nodes (m)"""
         return self.grid.mask_v * np.maximum(self.grid.hv, self.min_depth)
 
+    def omega(self, c: str) -> float:
+        """Angular frequency of a constituent (radians/s)"""
+        amp, ph, omega, alpha, species = self.constituent_parameters(c)
+        return omega
+
     def f(self, node: str = "z") -> np.ndarray:
         """Coriolis parameter at the nodes (1/s)"""
         theta = self.grid._colatitudes[node]
@@ -1008,7 +1017,7 @@ class BaseModel:
         theta: np.ndarray
             Colatitude (radians)
         """
-        return 2.0 * self.grid.omega * np.cos(theta)
+        return 2.0 * self.grid.Omega * np.cos(theta)
 
     def _rossby(self, theta: np.ndarray):
         r"""Rossby (\ |beta|\) parameter at colatitudes
@@ -1020,7 +1029,7 @@ class BaseModel:
         theta: np.ndarray
             Colatitude (radians)
         """
-        return 2.0 * self.grid.omega * np.sin(theta) / self.grid.rad_e
+        return 2.0 * self.grid.Omega * np.sin(theta) / self.grid.rad_e
 
     def _gravity(self, node: str = "z") -> np.ndarray:
         r"""Normal gravity at the nodes (m/s\ :sup:`2`)"""
@@ -1103,15 +1112,10 @@ class BaseModel:
         cv = self.grid.mask_v * 0.5 * (c_drag + self.grid._south(c_drag))
         return cu.flatten(), cv.flatten()
 
-    def _linear_operators(self, linear_drag: bool = True):
+    def _linear_operators(self):
         """
         Create the operator for the linearized shallow water equations
         :cite:p:`Primeau:2007ie`
-
-        Parameters
-        ----------
-        linear_drag: bool, default True
-            include linear bottom drag terms
 
         Returns
         -------
@@ -1136,7 +1140,7 @@ class BaseModel:
         Cuv = -(self.d0(self._inverse(w_u)) @ Buv @ self.d0(w_v))
         Cvu = self.d0(self._inverse(w_v)) @ Buv.T @ self.d0(w_u)
         # linear drag and viscous terms
-        if linear_drag:
+        if self.bottom_drag.lower() == "linear":
             ku, kv = self._linear_drag()
         else:
             ku, kv = np.zeros(n), np.zeros(n)
@@ -1219,32 +1223,63 @@ class BaseModel:
     def _nonlinear_terms(
         self,
         state: np.ndarray,
+        finite_amplitude: bool = True,
+        advection: bool = True,
+        drag: bool = True,
     ) -> np.ndarray:
         r"""
-        Nonlinear terms of the shallow water equations for a real state
+        Nonlinear terms of the shallow water equations for a (real) state
+
+        .. math::
+            N_U = -g\zeta\nabla\zeta
+            - \nabla\cdot\left(\frac{\mathbf{U}U}{H}\right)
+            - \frac{c_d|\mathbf{U}|U}{D^2}
 
         Parameters
         ----------
         state: np.ndarray
-            real state vector on the full grid
+            real state vector
+        finite_amplitude: bool, default True
+            include the finite amplitude pressure gradients
+        advection: bool, default True
+            include the momentum advection terms
+        drag: bool, default True
+            include the quadratic drag terms
 
         Returns
         -------
         N: np.ndarray
-            nonlinear tendencies for the complete state vector
+            nonlinear tendencies of the complete state vector
         """
         nl = self._nonlinear_operators
         n = self.size
         U, V, z = state[:n], state[n : 2 * n], state[2 * n :]
         Nu, Nv = np.zeros(n), np.zeros(n)
+        # finite amplitude pressure gradients: -g zeta grad(zeta)
+        if finite_amplitude:
+            Nu -= nl["gu"] * (nl["Azu"] @ z) * (nl["Gx"] @ z)
+            Nv -= nl["gv"] * (nl["Azv"] @ z) * (nl["Gy"] @ z)
+        # momentum advection in flux form: -div(U U / H)
+        if advection:
+            iH = self._inverse(self.H.flatten())
+            iHc = self._inverse(nl["Hc"])
+            Uz, Vz = nl["Auz"] @ U, nl["Avz"] @ V
+            UVc = (nl["Auc"] @ U) * (nl["Avc"] @ V) * iHc
+            Nu -= nl["Gx"] @ (Uz**2 * iH) + nl["Dcu"] @ UVc
+            Nv -= nl["Gy"] @ (Vz**2 * iH) + nl["Dcv"] @ UVc
         # quadratic bottom drag: -c_d |U| U / D^2
-        Du, Dv = self.Hu.flatten(), self.Hv.flatten()
-        # speeds
-        speed_u = np.hypot(U, nl["Avu"] @ V)
-        speed_v = np.hypot(nl["Auv"] @ U, V)
-        # include quadratic drag terms
-        Nu -= nl["cu"] * speed_u * U * self._inverse(Du**2)
-        Nv -= nl["cv"] * speed_v * V * self._inverse(Dv**2)
+        if drag:
+            Du, Dv = self.Hu.flatten(), self.Hv.flatten()
+            # total depth at u and v nodes
+            if finite_amplitude:
+                Du = np.maximum(Du + nl["Azu"] @ z, self.min_depth) * (Du > 0)
+                Dv = np.maximum(Dv + nl["Azv"] @ z, self.min_depth) * (Dv > 0)
+            # speeds
+            speed_u = np.hypot(U, nl["Avu"] @ V)
+            speed_v = np.hypot(nl["Auv"] @ U, V)
+            # include quadratic drag terms
+            Nu -= nl["cu"] * speed_u * U * self._inverse(Du**2)
+            Nv -= nl["cv"] * speed_v * V * self._inverse(Dv**2)
         return np.r_[Nu, Nv, np.zeros(n)]
 
     def _forcing(self, c: str) -> np.ndarray:
@@ -1267,7 +1302,7 @@ class BaseModel:
         zeta = np.zeros(self.size, dtype=np.complex128)
         # astronomical tide generating force
         if self.astronomical:
-            zeq, omega = self.generating_potential(c)
+            zeq = self.generating_potential(c)
             zeta += zeq.flatten()
         # add prescribed self-attraction and loading elevation
         if self.has_sal:
@@ -1385,7 +1420,7 @@ class BaseModel:
         state: np.ndarray
             complex state vector
         """
-        amp, ph, omega, alpha, species = self.constituent_parameters(c)
+        omega = self.omega(c)
         A = self._system(omega, L=L)
         b = self._rhs(c, ob)
         return self._expand(scipy.sparse.linalg.spsolve(A, b))
@@ -1559,6 +1594,7 @@ class BaseModel:
         # self-attraction and loading
         attributes["beta"] = float(self.beta)
         attributes["self_attraction_loading"] = str(self.has_sal)
+        attributes["bottom_drag"] = str(self.bottom_drag)
         attributes["u_rms"] = float(self.u_rms)
         if self.kappa is not None and np.ndim(self.kappa) == 0:
             attributes["kappa"] = float(self.kappa)
@@ -1652,6 +1688,8 @@ class BaseModel:
         NoneType = type(None)
         assert isinstance(self.beta, (int, float))
         assert isinstance(self.sal, dict)
+        assert isinstance(self.bottom_drag, str)
+        assert self.bottom_drag.lower() in ("linear", "implicit", "explicit")
         assert isinstance(self.c_drag, (int, float, np.ndarray))
         if isinstance(self.c_drag, np.ndarray):
             assert np.shape(self.c_drag) == self.shape

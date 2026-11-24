@@ -1,3 +1,4 @@
+graft doodson/data
 prune .github*
 prune doc*
 prune run*

@@ -9,6 +9,7 @@ The package is a companion to the pyTMD tidal prediction software.
 
 from doodson.model import CGrid, BaseModel
 from doodson.forward import ForwardModel
+import doodson.utilities
 import doodson.version
 
 # get version information

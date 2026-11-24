@@ -100,13 +100,11 @@ class ForwardModel(BaseModel):
     # inherit BaseModel class
     def __init__(self, grid: CGrid, constituents: list = [], **kwargs):
         # default keyword arguments
-        self.bottom_drag = kwargs.pop("bottom_drag", "implicit").lower()
+        # treatment of bottom drag
+        kwargs.setdefault("bottom_drag", "implicit")
         self.ramp = kwargs.pop("ramp", 0.0)
         # set initial model
         super().__init__(grid, constituents, **kwargs)
-        # validate the bottom drag method
-        if self.bottom_drag not in ("linear", "implicit", "explicit"):
-            raise ValueError(f"Unknown bottom drag method: {self.bottom_drag}")
         # create iterator and stop index
         self.__index__ = 0
         self.__stop__ = 0
@@ -157,8 +155,7 @@ class ForwardModel(BaseModel):
         self._F = np.zeros((len(self._s), len(self.constituents)), complex)
         self._ob = np.zeros((len(self._iob), len(self.constituents)), complex)
         for j, c in enumerate(self.constituents):
-            amp, ph, omega, alpha, species = self.constituent_parameters(c)
-            self._omega[j] = omega
+            self._omega[j] = self.omega(c)
             self._F[:, j] = self._forcing(c)[self.imask]
             # prescribe constituent heights at open boundary
             if self.has_ob and (c in kwargs["ob"]):
@@ -220,8 +217,7 @@ class ForwardModel(BaseModel):
     def _factorize(self):
         """Initialize the linear system of equations"""
         # linear operator (with linear drag if not using quadratic drag)
-        linear_drag = self.bottom_drag == "linear"
-        L = self._linear_operators(linear_drag=linear_drag)
+        L = self._linear_operators()
         L = L[self.imask, :][:, self.imask]
         n = len(self.imask)
         I = scipy.sparse.eye_array(n, format="csr")
@@ -345,9 +341,12 @@ class ForwardModel(BaseModel):
         b = self.rhs @ self._s
         b += (self.dt / 2.0) * (self.forcing(t0) + self.forcing(t1))
         # add the explicit quadratic drag terms at the previous time step
-        if self.bottom_drag == "explicit":
+        if self.bottom_drag.lower() == "explicit":
             N = self._nonlinear_terms(
                 self.state,
+                finite_amplitude=False,
+                advection=False,
+                drag=True,
             )
             b += self.dt * N[self.imask]
         # enforce the boundary conditions at the next time step
@@ -356,7 +355,7 @@ class ForwardModel(BaseModel):
         # solve for the state at the next time step
         self._s = self.solver(b)
         # apply the quadratic bottom drag with a split-implicit step
-        if self.bottom_drag == "implicit":
+        if self.bottom_drag.lower() == "implicit":
             self._s *= self._drag_damping()
         # add time step
         self.t = t1
@@ -386,7 +385,6 @@ class ForwardModel(BaseModel):
         # get attributes from BaseModel
         attributes = super().attrs
         # append ForwardModel attributes
-        attributes["bottom_drag"] = str(self.bottom_drag)
         attributes["dt"] = float(self.dt)
         attributes["ramp"] = float(self.ramp)
         # model time zero in Modified Julian Days

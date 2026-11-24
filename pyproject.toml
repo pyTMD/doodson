@@ -77,7 +77,7 @@ dev = [
 [project.scripts]
 
 [tool.setuptools.packages.find]
-exclude = ["run*", "test*"]
+exclude = ["doc*", "run*", "test*"]
 
 [tool.pytest.ini_options]
 minversion = "6.0"
@@ -152,6 +152,11 @@ doodson = { path = ".", editable = true }
 default = { solve-group = "default" }
 dev = { features = ["dev"], solve-group = "default" }
 doc = { features = ["dev", "doc"], solve-group = "default" }
+
+[tool.pixi.tasks.start]
+cmd = "jupyter lab"
+cwd = "doc/source/notebooks"
+description = "Start JupyterLab in the notebooks directory"
 
 [tool.pixi.tasks.export-env]
 args = [{ "arg" = "flags", "default" = "" }]
