@@ -59,6 +59,7 @@ UPDATE HISTORY:
         use U and V for the transport groups to match pyTMD
         weight Coriolis operators to conserve energy with varying depth
         can prescribe self-attraction and loading (SAL) elevations
+        add functions to rotate transports to zonal and meridional
     Updated 10/2025: use refactored EarthDatum class in spatial module
     Updated 05/2024: make subscriptable and allow item assignment
     Written 02/2024
@@ -202,27 +203,28 @@ class CGrid:
         if self.is_geographic and self.assume_spherical:
             # geographic coordinates (spherical Earth model)
             # calculate the step sizes in radians
-            dphi = np.radians(np.abs(x[1] - x[0]))
+            dlmda = np.radians(np.abs(x[1] - x[0]))
             dth = np.radians(np.abs(y[1] - y[0]))
             # convert the step sizes to meters
-            dx = self.rad_e * dphi * np.cos(np.radians(latitude))
+            dx = self.rad_e * dlmda * np.cos(np.radians(latitude))
             dy = self.rad_e * dth * np.ones_like(latitude)
         elif self.is_geographic:
             # geographic coordinates (ellipsoidal Earth model)
             # square of the first numerical eccentricity
             e12 = np.power(self.ecc1, 2)
             # calculate the step sizes in radians
-            dphi = np.radians(np.abs(x[1] - x[0]))
+            dlmda = np.radians(np.abs(x[1] - x[0]))
             dth = np.radians(np.abs(y[1] - y[0]))
             # colatitude in radians
             th = np.radians(90.0 - latitude)
+            W2 = 1.0 - e12 * np.cos(th) ** 2
             # radius of curvature in prime vertical direction (east-west)
-            N = self.a_axis / np.sqrt(1.0 - e12 * np.cos(th) ** 2)
+            N = self.a_axis / np.sqrt(W2)
             # radius of curvature in meridional direction (north-south)
-            M = self.a_axis * (1.0 - e12) / (1.0 - e12 * np.cos(th) ** 2) ** 1.5
+            M = self.a_axis * (1.0 - e12) / np.power(W2, 1.5)
             # convert the step sizes to meters
             dy = M * dth
-            dx = N * np.sin(th) * dphi
+            dx = N * np.sin(th) * dlmda
         elif self.is_stereographic and crs.get("lat_ts") is not None:
             # stereographic projection
             # latitude of true scale for the scaling factors
@@ -375,17 +377,6 @@ class CGrid:
         shifted[-1, :] = fill
         return shifted
 
-    @reify
-    def meridian_convergence(self) -> np.ndarray:
-        """
-        Meridian convergence at zeta nodes (radians)
-        """
-        if self.is_geographic:
-            return np.zeros(self.shape)
-        lon, lat = self.get_latlon(self.x_z, self.y_z)
-        factors = pyproj.Proj(self.crs).get_factors(lon, lat)
-        return np.radians(factors.meridian_convergence)
-
     @property
     def mask_u(self) -> np.ndarray:
         """Valid (wet) mask for u nodes (western faces)"""
@@ -495,6 +486,39 @@ class CGrid:
     def axis_scale(self) -> float:
         """Conversion factor from the CRS axis units to meters"""
         return self.crs.axis_info[0].unit_conversion_factor
+
+    @reify
+    def axis_unit_vectors(self) -> dict:
+        """
+        Unit vectors of the grid x and y axes at zeta nodes as
+        local eastward and northward components
+        """
+        lon, lat = self.get_latlon(self.x_z, self.y_z)
+        factors = pyproj.Proj(self.crs).get_factors(lon, lat)
+        # colatitude in radians
+        th = np.radians(90.0 - lat)
+        # calculate normalized radii of curvature in the
+        # prime vertical (N) and meridional (M) directions
+        e12 = np.power(self.ecc1, 2)
+        W2 = 1.0 - e12 * np.cos(th) ** 2
+        # radius of curvature in prime vertical direction (east-west)
+        N = 1.0 / np.sqrt(W2)
+        # radius of curvature in meridional direction (north-south)
+        M = (1.0 - e12) / np.power(W2, 1.5)
+        # ignore division errors (occur at the poles)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            # use Jacobian of grid coordinates with respect to
+            # eastward and northward ground distances
+            a = factors.dx_dlam / (N * np.sin(th))
+            b = factors.dx_dphi / M
+            c = factors.dy_dlam / (N * np.sin(th))
+            d = factors.dy_dphi / M
+            # inverse Jacobian: ground displacements of unit grid steps
+            yn = a / np.hypot(a, b)
+            ye = -b / np.hypot(a, b)
+            xn = -c / np.hypot(c, d)
+            xe = d / np.hypot(c, d)
+        return dict(x=(xe, xn), y=(ye, yn))
 
     @property
     def x_z(self):
@@ -782,7 +806,8 @@ class BaseModel:
             # full expansion of Equilibrium Tide includes some negative cosine
             # terms and some sine terms (Pugh and Woodworth, 2014)
             k = -1.0 * np.mod(degree + species, 2)
-            sign = np.rint(np.cos(np.radians(90.0) * (coef[6, 0] - k)))
+            cs = np.cos(np.radians(90.0) * (coef[6, 0] - k))
+            sign = np.rint(cs)
             # convert to the convention of the astronomical arguments
             # (phase constants) and the associated Legendre functions
             amplitude = norm * dfactor * sign * Hs1
@@ -821,7 +846,7 @@ class BaseModel:
         # longitudes and latitudes for zeta nodes
         lon_z, lat_z = self.grid.get_latlon(self.grid.x_z, self.grid.y_z)
         # longitudes and colatitudes for zeta nodes in radians
-        phi_z = np.radians(lon_z)
+        lmda_z = np.radians(lon_z)
         th_z = np.radians(90.0 - lat_z)
 
         # load parameters for each constituent
@@ -841,7 +866,7 @@ class BaseModel:
             # no potential (e.g. overtides)
             Plm = np.zeros_like(th_z)
         # calculate potential for constituent
-        zeta = alpha * amp * Plm * np.exp(1j * phi_z * species + 1j * ph)
+        zeta = alpha * amp * Plm * np.exp(1j * lmda_z * species + 1j * ph)
         # return the generating potential and the angular frequency
         return (zeta, omega)
 
@@ -1376,11 +1401,16 @@ class BaseModel:
         """
         # get the centered transports
         Uz, Vz = self.centered(U, V)
-        # meridian convergence at zeta nodes
-        gamma = self.grid.meridian_convergence
+        # return the centered transports
+        if self.grid.is_geographic:
+            return Uz, Vz
+        # unit vectors of the grid axes in eastward and
+        # northward components at zeta nodes
+        (xe, xn) = self.grid.axis_unit_vectors["x"]
+        (ye, yn) = self.grid.axis_unit_vectors["y"]
         # rotate from grid to cardinal directions (geographic)
-        Ueast = Uz * np.cos(gamma) + Vz * np.sin(gamma)
-        Vnorth = -Uz * np.sin(gamma) + Vz * np.cos(gamma)
+        Ueast = Uz * xe + Vz * ye
+        Vnorth = Uz * xn + Vz * yn
         return Ueast, Vnorth
 
     def _expand(self, s: np.ndarray) -> np.ndarray:
