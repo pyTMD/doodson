@@ -21,6 +21,9 @@ Solves the linearized shallow water equations for volume transports
     dV/dt + fU + gH(1 - beta) dz/dy + kappa V - nu del2 V = gH dz_eq/dy
     dz/dt + dU/dx + dV/dy = 0
 
+Gravity is evaluated at the zeta nodes inside the pressure gradients
+in order to conserve energy with latitudinally varying gravity
+
 If prescribing self-attraction and loading (SAL) elevations,
 the SAL elevations are added to the forcing and beta defaults to zero
 
@@ -58,6 +61,7 @@ UPDATE HISTORY:
             for constituents not included in the original tables
         use U and V for the transport groups to match pyTMD
         weight Coriolis operators to conserve energy with varying depth
+        evaluate gravity at zeta nodes within the pressure gradients
         can prescribe self-attraction and loading (SAL) elevations
         add functions to rotate transports to zonal and meridional
     Updated 10/2025: use refactored EarthDatum class in spatial module
@@ -670,8 +674,6 @@ class BaseModel:
         Default is ``c_drag*u_rms/H``
     nu: float, default 100.0
         horizontal eddy viscosity (m\ :sup:`2`/s)
-    Rd: float or NoneType, default None
-        Rossby radius of deformation for reduced-gravity models (m)
     min_depth: float, default 1.0
         minimum water column thickness for valid nodes (m)
     coriolis: str or None, default "full"
@@ -724,8 +726,6 @@ class BaseModel:
         self.kappa = None
         # eddy viscosity [m^2/s]
         self.nu = 100.0
-        # Rossby radius of deformation
-        self.Rd = None
         # minimum water column thickness (m)
         self.min_depth = 1.0
         # treatment of Coriolis effects
@@ -1070,7 +1070,7 @@ class BaseModel:
 
     def _wave_speed(self, node: str = "u") -> np.ndarray:
         r"""
-        Square of the (reduced) gravity wave speed at nodes
+        Square of the gravity wave speed at nodes
         (m\ :sup:`2`/s\ :sup:`2`)
 
         Parameters
@@ -1079,15 +1079,8 @@ class BaseModel:
             transport node (``'u'`` or ``'v'``)
         """
         H = dict(u=self.Hu, v=self.Hv)[node].flatten()
-        if self.Rd is None:
-            # standard shallow water model
-            c2 = self._gravity(node) * H
-        else:
-            # reduced gravity model with a deformation radius
-            f = self._f(self.grid._colatitudes[node])
-            c2 = (f * self.Rd) ** 2 * (H > 0)
         # account for load tides and self-attraction
-        return (1.0 - self.beta) * c2
+        return (1.0 - self.beta) * self._gravity(node) * H
 
     def _linear_drag(self) -> tuple:
         """Linear drag coefficients at u and v nodes (1/s)"""
@@ -1146,9 +1139,11 @@ class BaseModel:
             ku, kv = np.zeros(n), np.zeros(n)
         Kuu = self.d0(ku) - self.nu * ops["Lu"]
         Kvv = self.d0(kv) - self.nu * ops["Lv"]
-        # pressure gradient terms
-        Puz = self.d0(self._wave_speed("u")) @ ops["Gx"]
-        Pvz = self.d0(self._wave_speed("v")) @ ops["Gy"]
+        # pressure gradient terms with gravity at zeta nodes within
+        # the gradients to conserve energy with spatially varying gravity
+        gz = self.d0((1.0 - self.beta) * self._gravity("z"))
+        Puz = self.d0(self.Hu.flatten()) @ ops["Gx"] @ gz
+        Pvz = self.d0(self.Hv.flatten()) @ ops["Gy"] @ gz
         # operator for the linear shallow water model dynamics
         # with viscous terms and coriolis effects
         #     __u__ __v__ __z__
@@ -1215,9 +1210,8 @@ class BaseModel:
         nl["Auv"] = (mv @ ops["Auv"] @ mu).tocsr()
         # quadratic drag coefficients at u and v nodes
         nl["cu"], nl["cv"] = self._quadratic_drag()
-        # (reduced) gravity at u and v nodes
-        nl["gu"] = (1.0 - self.beta) * self._gravity("u").flatten()
-        nl["gv"] = (1.0 - self.beta) * self._gravity("v").flatten()
+        # gravity at zeta nodes
+        nl["gz"] = (1.0 - self.beta) * self._gravity("z").flatten()
         return nl
 
     def _nonlinear_terms(
@@ -1257,8 +1251,8 @@ class BaseModel:
         Nu, Nv = np.zeros(n), np.zeros(n)
         # finite amplitude pressure gradients: -g zeta grad(zeta)
         if finite_amplitude:
-            Nu -= nl["gu"] * (nl["Azu"] @ z) * (nl["Gx"] @ z)
-            Nv -= nl["gv"] * (nl["Azv"] @ z) * (nl["Gy"] @ z)
+            Nu -= (nl["Azu"] @ z) * (nl["Gx"] @ (nl["gz"] * z))
+            Nv -= (nl["Azv"] @ z) * (nl["Gy"] @ (nl["gz"] * z))
         # momentum advection in flux form: -div(U U / H)
         if advection:
             iH = self._inverse(self.H.flatten())
@@ -1306,9 +1300,11 @@ class BaseModel:
         # add prescribed self-attraction and loading elevation
         if self.has_sal:
             zeta += self.sal[c]
-        # gravity wave speed without load tide and self-attraction
-        Fu = self._wave_speed("u") / (1.0 - self.beta) * (ops["Gx"] @ zeta)
-        Fv = self._wave_speed("v") / (1.0 - self.beta) * (ops["Gy"] @ zeta)
+        # gravity at zeta nodes within the gradients
+        # (consistent with the pressure gradient terms)
+        gz = self._gravity("z").flatten()
+        Fu = self.Hu.flatten() * (ops["Gx"] @ (gz * zeta))
+        Fv = self.Hv.flatten() * (ops["Gy"] @ (gz * zeta))
         Fz = np.zeros(self.size, dtype=np.complex128)
         return np.r_[Fu, Fv, Fz]
 
@@ -1600,8 +1596,6 @@ class BaseModel:
         if self.c_drag is not None and np.ndim(self.c_drag) == 0:
             attributes["c_drag"] = float(self.c_drag)
         attributes["nu"] = float(self.nu)
-        if self.Rd is not None:
-            attributes["Rd"] = float(self.Rd)
         attributes["min_depth"] = float(self.min_depth)
         # Coriolis effects
         attributes["coriolis"] = str(self.coriolis).lower()
@@ -1695,7 +1689,6 @@ class BaseModel:
         assert isinstance(self.u_rms, (int, float))
         assert isinstance(self.kappa, (int, float, np.ndarray, NoneType))
         assert isinstance(self.nu, (int, float))
-        assert isinstance(self.Rd, (int, float, NoneType))
         assert isinstance(self.coriolis, (str, NoneType))
         if self.coriolis is not None:
             assert self.coriolis.lower() in ("f-plane", "beta-plane", "full")
