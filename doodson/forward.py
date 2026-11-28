@@ -27,7 +27,8 @@ PROGRAM DEPENDENCIES:
     model.py: base classes for hydrodynamic tide modeling
 
 UPDATE HISTORY:
-    Updated 11/2026: move linear operators to the base model class
+    Updated 11/2026: add momentum advection and finite amplitude terms
+        move linear operators to the base model class
         fix the Crank-Nicolson scheme and add astronomical forcing
         add open boundary conditions for multiple constituents
         add harmonic analysis of the model state during runs
@@ -77,7 +78,14 @@ class ForwardModel(BaseModel):
     .. math::
         U^{n+1} = \\frac{U^{*}}{1 + \\Delta t\\,c_d|U^{*}|/H^2}
 
-    or added explicitly to the right-hand side as :math:`\\Delta t N^{n}`.
+    or added explicitly to the right-hand side.
+
+    Non-linear terms added to the right-hand side are integrated using an
+    Adams-Bashforth scheme (``AB1``, ``AB2`` or ``AB3``).
+
+    The non-linear terms (momentum advection, finite amplitude pressure
+    gradients, and explicit quadratic drag) allow overtides and compound
+    tides to be generated directly.
 
     Parameters
     ----------
@@ -85,14 +93,25 @@ class ForwardModel(BaseModel):
         Finite difference grid with bathymetry
     constituents: list, default []
         Tidal constituent IDs
+    ramp: float, default 0.0
+        time scale for linearly ramping the forcing (s)
     bottom_drag: str, default "implicit"
         method for applying the bottom drag term
 
         - ``'linear'``: linear drag
         - ``'implicit'``: quadratic bottom drag (split-implicit step)
         - ``'explicit'``: quadratic bottom drag (explicit right-hand side term)
-    ramp: float, default 0.0
-        time scale for linearly ramping the forcing (s)
+    advection: bool, default False
+        include the momentum advection terms
+    finite_amplitude: bool, default False
+        include the finite amplitude pressure gradients and use the
+        total water depth for the quadratic bottom drag
+    integration_scheme: str, default "AB2"
+        Method for integrating explicit non-linear terms
+
+        - ``'AB1'``: first-order Adams-Bashforth (forward Euler)
+        - ``'AB2'``: second-order Adams-Bashforth
+        - ``'AB3'``: third-order Adams-Bashforth
     **kwargs: dict
         keyword arguments for the ``BaseModel`` class
     """
@@ -103,6 +122,10 @@ class ForwardModel(BaseModel):
         # treatment of bottom drag
         kwargs.setdefault("bottom_drag", "implicit")
         self.ramp = kwargs.pop("ramp", 0.0)
+        # nonlinear terms of the shallow water equations
+        self.advection = bool(kwargs.pop("advection", False))
+        self.finite_amplitude = bool(kwargs.pop("finite_amplitude", False))
+        self.integration_scheme = str(kwargs.pop("integration_scheme", "AB2"))
         # set initial model
         super().__init__(grid, constituents, **kwargs)
         # create iterator and stop index
@@ -162,6 +185,8 @@ class ForwardModel(BaseModel):
                 name = f"{c} open boundary elevations"
                 ob = self.grid._organize(kwargs["ob"][c], name, np.complex128)
                 self._ob[:, j] = ob.flatten()[self._iob]
+        # non-linear terms
+        self._N = [None, None]
         # reset harmonic analysis
         self._reset()
         # setup the model operators and the model
@@ -279,10 +304,15 @@ class ForwardModel(BaseModel):
         Hu = self.Hu.flatten()
         Hv = self.Hv.flatten()
         nl = self._nonlinear_operators
+        # total depth at u and v nodes
+        if self.finite_amplitude:
+            z = state[2 * n :]
+            Hu = np.maximum(Hu + nl["Azu"] @ z, self.min_depth) * (Hu > 0)
+            Hv = np.maximum(Hv + nl["Azv"] @ z, self.min_depth) * (Hv > 0)
         # transports at u and v nodes
         Vu = nl["Avu"] @ V
         Uv = nl["Auv"] @ U
-        # linearized quadratic drag rates: c_d |U| / H^2
+        # linearized quadratic drag rates: c_d |U| / D^2
         ku = nl["cu"] * np.hypot(U, Vu) * self._inverse(Hu**2)
         kv = nl["cv"] * np.hypot(Uv, V) * self._inverse(Hv**2)
         # implicit damping factors (no damping of elevations)
@@ -340,15 +370,11 @@ class ForwardModel(BaseModel):
         # right-hand side using values at previous time step
         b = self.rhs @ self._s
         b += (self.dt / 2.0) * (self.forcing(t0) + self.forcing(t1))
-        # add the explicit quadratic drag terms at the previous time step
-        if self.bottom_drag.lower() == "explicit":
-            N = self._nonlinear_terms(
-                self.state,
-                finite_amplitude=False,
-                advection=False,
-                drag=True,
-            )
-            b += self.dt * N[self.imask]
+        # add the explicit nonlinear terms
+        if self.is_nonlinear:
+            # integrate non-linear terms using Adams-Bashforth
+            N = self.integrate()
+            b += self.dt * N
         # enforce the boundary conditions at the next time step
         if self.has_ob:
             b[self._iob_state] = self.boundary(t1)
@@ -360,6 +386,36 @@ class ForwardModel(BaseModel):
         # add time step
         self.t = t1
         return self
+
+    def integrate(self):
+        """
+        Explicit integration of non-linear terms using an Adams-Bashforth
+        time stepping scheme :cite:p:`Durran:1991ct`
+        """
+        # get non-linear terms for state
+        N = self._nonlinear_terms(
+            self.state,
+            finite_amplitude=self.finite_amplitude,
+            advection=self.advection,
+            drag=self.explicit_drag,
+        )[self.imask]
+        # integrate using Adams-Bashforth
+        if self.integration_scheme.upper() == "AB1" or self._N[1] is None:
+            # Euler first step
+            psi = N
+        elif self.integration_scheme.upper() == "AB2" or self._N[0] is None:
+            # Two-step Adams-Bashforth
+            psi = (3.0 * N - self._N[1]) / 2.0
+        elif self.integration_scheme.upper() == "AB3":
+            # Three-step Adams-Bashforth
+            psi = (23.0 * N - 16.0 * self._N[1] + 5.0 * self._N[0]) / 12.0
+        else:
+            msg = f"Unknown integration scheme {self.integration_scheme}"
+            raise ValueError(msg)
+        # update non-linear terms for step
+        self._N[0] = self._N[1]
+        self._N[1] = N
+        return psi
 
     def run(self, N: int, record: bool = False):
         """Run the model for a number of time steps
@@ -387,6 +443,9 @@ class ForwardModel(BaseModel):
         # append ForwardModel attributes
         attributes["dt"] = float(self.dt)
         attributes["ramp"] = float(self.ramp)
+        attributes["advection"] = str(self.advection)
+        attributes["finite_amplitude"] = str(self.finite_amplitude)
+        attributes["integration_scheme"] = str(self.integration_scheme.upper())
         # model time zero in Modified Julian Days
         if getattr(self, "epoch", None) is not None:
             attributes["epoch"] = float(self.epoch)
@@ -427,6 +486,16 @@ class ForwardModel(BaseModel):
     def z(self) -> np.ndarray:
         """Elevations (m)"""
         return self.state[2 * self.size :].reshape(self.shape)
+
+    @property
+    def explicit_drag(self) -> bool:
+        """Model includes explicit quadratic drag terms"""
+        return self.bottom_drag.lower() == "explicit"
+
+    @property
+    def is_nonlinear(self) -> bool:
+        """Model includes explicit nonlinear terms"""
+        return self.advection or self.finite_amplitude or self.explicit_drag
 
     def __str__(self):
         """String representation of the ``doodson.ForwardModel`` object"""

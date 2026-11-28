@@ -1262,9 +1262,8 @@ class BaseModel:
         # momentum advection in flux form: -div(U U / H)
         if advection:
             iH = self._inverse(self.H.flatten())
-            iHc = self._inverse(nl["Hc"])
             Uz, Vz = nl["Auz"] @ U, nl["Avz"] @ V
-            UVc = (nl["Auc"] @ U) * (nl["Avc"] @ V) * iHc
+            UVc = (nl["Auc"] @ U) * (nl["Avc"] @ V) * self._inverse(nl["Hc"])
             Nu -= nl["Gx"] @ (Uz**2 * iH) + nl["Dcu"] @ UVc
             Nv -= nl["Gy"] @ (Vz**2 * iH) + nl["Dcv"] @ UVc
         # quadratic bottom drag: -c_d |U| U / D^2
