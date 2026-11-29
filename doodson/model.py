@@ -1549,7 +1549,7 @@ class BaseModel:
             complex elevations and transports for each constituent
         """
         n = self.size
-        crs = self.grid.crs.to_string()
+        crs = self.grid.crs.to_wkt()
         # output groups (elevations and transports) and units
         # uppercase for transports and lowercase for currents
         groups = dict(z="z", u="U", v="V")
@@ -1604,7 +1604,7 @@ class BaseModel:
         # open boundary conditions
         attributes["open_boundary"] = str(self.has_ob)
         # coordinate reference system
-        attributes["crs"] = self.grid.crs.to_string()
+        attributes["crs"] = self.grid.crs.to_wkt()
         # grid parameters
         extent = np.asarray(self.grid.extent, dtype=np.float64)
         attributes["extent"] = extent.tolist()
@@ -1756,3 +1756,44 @@ def _equilibrium_amplitude(degree: int, coef: np.ndarray) -> float:
     i = np.argmax(amplitude)
     Hs1 = sign[i] * amplitude[i]
     return Hs1
+
+
+def _amplitude(da: xr.DataArray):
+    """
+    Calculate the amplitude of a phasor DataArray
+
+    Parameters
+    ----------
+    da: xr.DataArray
+        Constituent DataArray with complex amplitude
+
+    Returns
+    -------
+    amp: xarray.DataArray
+        Tide model constituent amplitude
+    """
+    # calculate constituent amplitude
+    amp = np.hypot(da.real, da.imag)
+    amp.attrs["units"] = da.attrs.get("units", "")
+    return amp
+
+
+def _phase(da: xr.DataArray):
+    """
+    Calculate the phase of a phasor DataArray
+
+    Parameters
+    ----------
+    da: xr.DataArray
+        Constituent DataArray with complex amplitude
+
+    Returns
+    -------
+    ph: xarray.DataArray
+        Tide model constituent phase (degrees)
+    """
+    # calculate constituent phase and convert to degrees
+    ph = np.degrees(np.arctan2(-da.imag, da.real))
+    ph = ph.where(ph >= 0, ph + 360.0, drop=False)
+    ph.attrs["units"] = "degrees"
+    return ph

@@ -10,3 +10,4 @@ Solve functions for estimating or modeling tides
     forward.rst
     model.rst
     utilities.rst
+    writer.rst
