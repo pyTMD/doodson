@@ -28,6 +28,7 @@ PROGRAM DEPENDENCIES:
 
 UPDATE HISTORY:
     Updated 11/2026: add momentum advection and finite amplitude terms
+        use total water depth for advection and finite amplitude forcing
         move linear operators to the base model class
         fix the Crank-Nicolson scheme and add astronomical forcing
         add open boundary conditions for multiple constituents
@@ -104,8 +105,9 @@ class ForwardModel(BaseModel):
     advection: bool, default False
         include the momentum advection terms
     finite_amplitude: bool, default False
-        include the finite amplitude pressure gradients and use the
-        total water depth for the quadratic bottom drag
+        include the finite amplitude pressure gradients and forcing,
+        and use the total water depth for the momentum advection and
+        quadratic bottom drag terms
     integration_scheme: str, default "AB2"
         Method for integrating explicit non-linear terms
 
@@ -176,10 +178,12 @@ class ForwardModel(BaseModel):
         self._omega = np.zeros(len(self.constituents))
         # complex forcing and open boundary conditions
         self._F = np.zeros((len(self._s), len(self.constituents)), complex)
+        self._Zp = np.zeros((self.size, len(self.constituents)), complex)
         self._ob = np.zeros((len(self._iob), len(self.constituents)), complex)
         for j, c in enumerate(self.constituents):
             self._omega[j] = self.omega(c)
             self._F[:, j] = self._forcing(c)[self.imask]
+            self._Zp[:, j] = self._potential_elevation(c)
             # prescribe constituent heights at open boundary
             if self.has_ob and (c in kwargs["ob"]):
                 name = f"{c} open boundary elevations"
@@ -279,6 +283,20 @@ class ForwardModel(BaseModel):
         phase = self._phase(t)
         return self._ramp(t) * np.real(self._F @ phase)
 
+    def potential_elevation(self, t: float) -> np.ndarray:
+        """Forcing potential (equilibrium tide and SAL) as elevations
+        at a given time
+
+        Parameters
+        ----------
+        t: float
+            time (seconds)
+        """
+        if len(self.constituents) == 0:
+            return np.zeros(self.size)
+        phase = self._phase(t)
+        return self._ramp(t) * np.real(self._Zp @ phase)
+
     def boundary(self, t: float) -> np.ndarray:
         """Elevations at open boundary nodes at a given time
         :cite:p:`Bennett:1976im`
@@ -307,8 +325,7 @@ class ForwardModel(BaseModel):
         # total depth at u and v nodes
         if self.finite_amplitude:
             z = state[2 * n :]
-            Hu = np.maximum(Hu + nl["Azu"] @ z, self.min_depth) * (Hu > 0)
-            Hv = np.maximum(Hv + nl["Azv"] @ z, self.min_depth) * (Hv > 0)
+            Hu, Hv = self._total_depth(z, "u"), self._total_depth(z, "v")
         # transports at u and v nodes
         Vu = nl["Avu"] @ V
         Uv = nl["Auv"] @ U
@@ -392,9 +409,15 @@ class ForwardModel(BaseModel):
         Explicit integration of non-linear terms using an Adams-Bashforth
         time stepping scheme :cite:p:`Durran:1991ct`
         """
+        # forcing potential elevations
+        if self.finite_amplitude:
+            potential = self.potential_elevation(self.t)
+        else:
+            potential = None
         # get non-linear terms for state
         N = self._nonlinear_terms(
             self.state,
+            potential=potential,
             finite_amplitude=self.finite_amplitude,
             advection=self.advection,
             drag=self.explicit_drag,

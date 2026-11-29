@@ -61,6 +61,7 @@ UPDATE HISTORY:
             for constituents not included in the original tables
         use U and V for the transport groups to match pyTMD
         weight Coriolis operators to conserve energy with varying depth
+        use total water depth for advection and finite amplitude forcing
         evaluate gravity at zeta nodes within the pressure gradients
         can prescribe self-attraction and loading (SAL) elevations
         add functions to rotate transports to zonal and meridional
@@ -1199,7 +1200,8 @@ class BaseModel:
         # water column thickness at corners (average of wet cells)
         Ac = I + S["W"] + S["S"] + S["S"] @ S["W"]
         count = Ac @ mask_z.astype(np.float64)
-        nl["Hc"] = (Ac @ self.H.flatten()) * self._inverse(count)
+        nl["Azc"] = (self.d0(self._inverse(count)) @ Ac).tocsr()
+        nl["Hc"] = nl["Azc"] @ self.H.flatten()
         # derivatives of corner fields at u (y) and v (x) nodes
         idy = self.d0(self._inverse(m["u"]["dy"]))
         idx = self.d0(self._inverse(m["v"]["dx"]))
@@ -1210,13 +1212,44 @@ class BaseModel:
         nl["Auv"] = (mv @ ops["Auv"] @ mu).tocsr()
         # quadratic drag coefficients at u and v nodes
         nl["cu"], nl["cv"] = self._quadratic_drag()
-        # gravity at zeta nodes
-        nl["gz"] = (1.0 - self.beta) * self._gravity("z").flatten()
+        # gravity at zeta nodes (pressure gradients and forcing)
+        nl["g0"] = self._gravity("z").flatten()
+        nl["gz"] = (1.0 - self.beta) * nl["g0"]
         return nl
+
+    def _total_depth(self, z: np.ndarray, node: str = "z") -> np.ndarray:
+        """
+        Total water column thickness :math:`D = H + \\zeta` at the
+        nodes, limited to the minimum depth at valid nodes
+
+        Parameters
+        ----------
+        z: np.ndarray
+            real elevations at zeta nodes (m)
+        node: str, default "z"
+            node type (``'z'``, ``'u'``, ``'v'`` or ``'c'`` for corners)
+        """
+        nl = self._nonlinear_operators
+        if node == "z":
+            H = self.H.flatten()
+            D = H + z
+        elif node == "u":
+            H = self.Hu.flatten()
+            D = H + nl["Azu"] @ z
+        elif node == "v":
+            H = self.Hv.flatten()
+            D = H + nl["Azv"] @ z
+        elif node == "c":
+            # average of the total depths of the wet cells
+            return nl["Azc"] @ self._total_depth(z, node="z")
+        else:
+            raise ValueError(f"Unknown node type: {node}")
+        return np.maximum(D, self.min_depth) * (H > 0)
 
     def _nonlinear_terms(
         self,
         state: np.ndarray,
+        potential: np.ndarray | None = None,
         finite_amplitude: bool = True,
         advection: bool = True,
         drag: bool = True,
@@ -1225,16 +1258,23 @@ class BaseModel:
         Nonlinear terms of the shallow water equations for a (real) state
 
         .. math::
-            N_U = -g\zeta\nabla\zeta
-            - \nabla\cdot\left(\frac{\mathbf{U}U}{H}\right)
+            N_U = -g\zeta\nabla\left(\zeta - \zeta_{p}\right)
+            - \nabla\cdot\left(\frac{\mathbf{U}U}{D}\right)
             - \frac{c_d|\mathbf{U}|U}{D^2}
+
+        where :math:`\zeta_{p}` is the forcing potential expressed as
+        elevations (equilibrium tide and SAL), and :math:`D = H + \zeta`
+        with finite amplitude terms and :math:`D = H` otherwise
 
         Parameters
         ----------
         state: np.ndarray
             real state vector
+        potential: np.ndarray or None, default None
+            real forcing potential expressed as elevations (m)
         finite_amplitude: bool, default True
-            include the finite amplitude pressure gradients
+            include the finite amplitude pressure gradients and
+            use the total water depth in the advection and drag terms
         advection: bool, default True
             include the momentum advection terms
         drag: bool, default True
@@ -1249,24 +1289,37 @@ class BaseModel:
         n = self.size
         U, V, z = state[:n], state[n : 2 * n], state[2 * n :]
         Nu, Nv = np.zeros(n), np.zeros(n)
+        # total depth at zeta nodes and cell corners
+        if advection and finite_amplitude:
+            Dz = self._total_depth(z, "z")
+            Dc = self._total_depth(z, "c")
+        elif advection:
+            Dz = self.H.flatten()
+            Dc = nl["Hc"]
+        # total depth at u and v nodes
+        if drag and finite_amplitude:
+            Du = self._total_depth(z, "u")
+            Dv = self._total_depth(z, "v")
+        elif drag:
+            Du = self.Hu.flatten()
+            Dv = self.Hv.flatten()
         # finite amplitude pressure gradients: -g zeta grad(zeta)
         if finite_amplitude:
             Nu -= (nl["Azu"] @ z) * (nl["Gx"] @ (nl["gz"] * z))
             Nv -= (nl["Azv"] @ z) * (nl["Gy"] @ (nl["gz"] * z))
-        # momentum advection in flux form: -div(U U / H)
+        # finite amplitude forcing: g zeta grad(zeta_p)
+        # (consistent with the linear forcing terms)
+        if finite_amplitude and potential is not None:
+            Nu += (nl["Azu"] @ z) * (nl["Gx"] @ (nl["g0"] * potential))
+            Nv += (nl["Azv"] @ z) * (nl["Gy"] @ (nl["g0"] * potential))
+        # momentum advection in flux form: -div(U U / D)
         if advection:
-            iH = self._inverse(self.H.flatten())
             Uz, Vz = nl["Auz"] @ U, nl["Avz"] @ V
-            UVc = (nl["Auc"] @ U) * (nl["Avc"] @ V) * self._inverse(nl["Hc"])
-            Nu -= nl["Gx"] @ (Uz**2 * iH) + nl["Dcu"] @ UVc
-            Nv -= nl["Gy"] @ (Vz**2 * iH) + nl["Dcv"] @ UVc
+            UVc = (nl["Auc"] @ U) * (nl["Avc"] @ V) * self._inverse(Dc)
+            Nu -= nl["Gx"] @ (Uz**2 * self._inverse(Dz)) + nl["Dcu"] @ UVc
+            Nv -= nl["Gy"] @ (Vz**2 * self._inverse(Dz)) + nl["Dcv"] @ UVc
         # quadratic bottom drag: -c_d |U| U / D^2
         if drag:
-            Du, Dv = self.Hu.flatten(), self.Hv.flatten()
-            # total depth at u and v nodes
-            if finite_amplitude:
-                Du = np.maximum(Du + nl["Azu"] @ z, self.min_depth) * (Du > 0)
-                Dv = np.maximum(Dv + nl["Azv"] @ z, self.min_depth) * (Dv > 0)
             # speeds
             speed_u = np.hypot(U, nl["Avu"] @ V)
             speed_v = np.hypot(nl["Auv"] @ U, V)
@@ -1274,6 +1327,33 @@ class BaseModel:
             Nu -= nl["cu"] * speed_u * U * self._inverse(Du**2)
             Nv -= nl["cv"] * speed_v * V * self._inverse(Dv**2)
         return np.r_[Nu, Nv, np.zeros(n)]
+
+    def _potential_elevation(self, c: str) -> np.ndarray:
+        """
+        Forcing potential for a tidal constituent expressed as elevations
+
+        Contains the equilibrium tide and any self-attraction and loading
+        effects (if prescribed)
+
+        Parameters
+        ----------
+        c: str
+            tidal constituent ID
+
+        Returns
+        -------
+        zeta: np.ndarray
+            complex potential elevations at zeta nodes (m)
+        """
+        zeta = np.zeros(self.size, dtype=np.complex128)
+        # astronomical tide generating force
+        if self.astronomical:
+            zeq = self.generating_potential(c)
+            zeta += zeq.flatten()
+        # add prescribed self-attraction and loading elevation
+        if self.has_sal:
+            zeta += self.sal[c]
+        return zeta
 
     def _forcing(self, c: str) -> np.ndarray:
         """
@@ -1292,14 +1372,7 @@ class BaseModel:
             complex forcing for the complete state vector
         """
         ops = self._operators
-        zeta = np.zeros(self.size, dtype=np.complex128)
-        # astronomical tide generating force
-        if self.astronomical:
-            zeq = self.generating_potential(c)
-            zeta += zeq.flatten()
-        # add prescribed self-attraction and loading elevation
-        if self.has_sal:
-            zeta += self.sal[c]
+        zeta = self._potential_elevation(c)
         # gravity at zeta nodes within the gradients
         # (consistent with the pressure gradient terms)
         gz = self._gravity("z").flatten()
