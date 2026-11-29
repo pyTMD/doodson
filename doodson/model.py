@@ -62,6 +62,7 @@ UPDATE HISTORY:
         use U and V for the transport groups to match pyTMD
         weight Coriolis operators to conserve energy with varying depth
         use total water depth for advection and finite amplitude forcing
+        remove unused gravity wave speed function
         evaluate gravity at zeta nodes within the pressure gradients
         can prescribe self-attraction and loading (SAL) elevations
         add functions to rotate transports to zonal and meridional
@@ -1068,20 +1069,6 @@ class BaseModel:
             parsed[str(c).lower()] = val.flatten()
         # return the SAL elevations
         return parsed
-
-    def _wave_speed(self, node: str = "u") -> np.ndarray:
-        r"""
-        Square of the gravity wave speed at nodes
-        (m\ :sup:`2`/s\ :sup:`2`)
-
-        Parameters
-        ----------
-        node: str, default "u"
-            transport node (``'u'`` or ``'v'``)
-        """
-        H = dict(u=self.Hu, v=self.Hv)[node].flatten()
-        # account for load tides and self-attraction
-        return (1.0 - self.beta) * self._gravity(node) * H
 
     def _linear_drag(self) -> tuple:
         """Linear drag coefficients at u and v nodes (1/s)"""

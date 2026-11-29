@@ -99,8 +99,8 @@ Under this approximation, the barotropic tide can be described by the linearized
     :label: 1.6
     :name: eq:1.6
 
-    \frac{\partial U}{\partial t} - fV + gH(1 - \beta)\frac{\partial\zeta}{\partial x} + \kappa U - \nu\nabla^2 U &= gH\frac{\partial\zeta_{eq}}{\partial x} \\
-    \frac{\partial V}{\partial t} + fU + gH(1 - \beta)\frac{\partial\zeta}{\partial y} + \kappa V - \nu\nabla^2 V &= gH\frac{\partial\zeta_{eq}}{\partial y}
+    \frac{\partial U}{\partial t} - fV + H\frac{\partial}{\partial x}\left[g(1 - \beta)\zeta\right] + \kappa U - \nu\nabla^2 U &= H\frac{\partial}{\partial x}\left(g\zeta_{eq}\right) \\
+    \frac{\partial V}{\partial t} + fU + H\frac{\partial}{\partial y}\left[g(1 - \beta)\zeta\right] + \kappa V - \nu\nabla^2 V &= H\frac{\partial}{\partial y}\left(g\zeta_{eq}\right)
 
 .. math::
     :label: 1.7
@@ -111,7 +111,7 @@ Under this approximation, the barotropic tide can be described by the linearized
 where:
 
 - :math:`f = 2\Omega\cos\theta` is the Coriolis parameter at colatitude :math:`\theta`
-- :math:`g` is the normal gravity at the colatitude of each node
+- :math:`g` is the normal gravity at the colatitude of each node, which is kept within the gradients so that the work done by the pressure gradients is balanced by the change in potential energy where gravity varies spatially
 - :math:`H` is the water column thickness
 - :math:`\beta` is a scalar approximation of the effects of :term:`load tides <Load Tide>` and ocean self-attraction
 - :math:`\kappa` is a linear bottom drag coefficient (1/s)
@@ -126,8 +126,10 @@ When the SAL elevations are prescribed, :math:`\beta` defaults to zero:
     :label: 1.8
     :name: eq:1.8
 
-    \frac{\partial U}{\partial t} - fV + gH(1 - \beta)\frac{\partial\zeta}{\partial x} + \kappa U - \nu\nabla^2 U &= gH\frac{\partial}{\partial x}\left(\zeta_{eq} + \zeta_{SAL}\right) \\
-    \frac{\partial V}{\partial t} + fU + gH(1 - \beta)\frac{\partial\zeta}{\partial y} + \kappa V - \nu\nabla^2 V &= gH\frac{\partial}{\partial y}\left(\zeta_{eq} + \zeta_{SAL}\right)
+    \frac{\partial U}{\partial t} - fV + H\frac{\partial}{\partial x}\left[g(1 - \beta)\zeta\right] + \kappa U - \nu\nabla^2 U &= H\frac{\partial}{\partial x}\left(g\zeta_{p}\right) \\
+    \frac{\partial V}{\partial t} + fU + H\frac{\partial}{\partial y}\left[g(1 - \beta)\zeta\right] + \kappa V - \nu\nabla^2 V &= H\frac{\partial}{\partial y}\left(g\zeta_{p}\right)
+
+where :math:`\zeta_{p} = \zeta_{eq} + \zeta_{SAL}` is the forcing potential expressed as an elevation.
 
 The :ref:`first two equations <eq:1.6>` are the momentum equations, which balance the acceleration of the fluid with the Coriolis force, the pressure gradient, friction and the astronomical forcing.
 The :ref:`third equation <eq:1.7>` is the continuity equation, which conserves the volume of the fluid.
@@ -154,8 +156,8 @@ where :math:`\mathbf{L}` is a :math:`3\times 3` block operator:
 
     \mathbf{L} =
     \begin{bmatrix}
-        \mathbf{M}_u\mathbf{K}_u\mathbf{M}_u & \mathbf{M}_u\mathbf{C}_{uv}\mathbf{M}_v & \mathbf{M}_u\mathcal{D}(c_u^2)\mathbf{G}_x \\
-        \mathbf{M}_v\mathbf{C}_{vu}\mathbf{M}_u & \mathbf{M}_v\mathbf{K}_v\mathbf{M}_v & \mathbf{M}_v\mathcal{D}(c_v^2)\mathbf{G}_y \\
+        \mathbf{M}_u\mathbf{K}_u\mathbf{M}_u & \mathbf{M}_u\mathbf{C}_{uv}\mathbf{M}_v & \mathbf{M}_u\mathbf{P}_{u} \\
+        \mathbf{M}_v\mathbf{C}_{vu}\mathbf{M}_u & \mathbf{M}_v\mathbf{K}_v\mathbf{M}_v & \mathbf{M}_v\mathbf{P}_{v} \\
         \mathbf{D}_x\mathbf{M}_u & \mathbf{D}_y\mathbf{M}_v & \mathbf{0}
     \end{bmatrix}
 
@@ -167,12 +169,12 @@ and :math:`\mathbf{F}` is a vector of the right-hand-side terms:
 
     \mathbf{F} =
     \begin{bmatrix}
-        \mathcal{D}(g_uH_u)\,\mathbf{G}_x\left(\boldsymbol{\zeta}_{eq} + \boldsymbol{\zeta}_{SAL}\right) \\
-        \mathcal{D}(g_vH_v)\,\mathbf{G}_y\left(\boldsymbol{\zeta}_{eq} + \boldsymbol{\zeta}_{SAL}\right) \\
+        \mathcal{D}(H_u)\,\mathbf{G}_x\,\mathcal{D}(g_z)\,\boldsymbol{\zeta}_{p} \\
+        \mathcal{D}(H_v)\,\mathbf{G}_y\,\mathcal{D}(g_z)\,\boldsymbol{\zeta}_{p} \\
         \mathbf{0}
     \end{bmatrix}
 
-where :math:`\boldsymbol{\zeta}_{SAL}` is zero if the SAL elevations are not prescribed.
+where :math:`g_z` is the normal gravity at the :math:`\zeta` nodes, and the forcing potential :math:`\boldsymbol{\zeta}_{p} = \boldsymbol{\zeta}_{eq} + \boldsymbol{\zeta}_{SAL}`, with :math:`\boldsymbol{\zeta}_{SAL}` set to zero if the SAL elevations are not prescribed.
 
 :math:`\mathbf{M}_u` and :math:`\mathbf{M}_v` are masks of the valid transport nodes.
 The diagonal blocks in the momentum equations contain the drag and viscous terms:
@@ -201,8 +203,9 @@ This is to try to limit the Coriolis terms from creating or removing energy wher
     :label: 1.14
     :name: eq:1.14
 
-    c_u^2 &= g_uH_u(1 - \beta)\\
-    c_v^2 &= g_vH_v(1 - \beta)
+    \mathbf{P}_{u} &= \mathcal{D}(H_u)\,\mathbf{G}_x\,\mathcal{D}\left(g_z(1 - \beta)\right)\\
+    \mathbf{P}_{v} &= \mathcal{D}(H_v)\,\mathbf{G}_y\,\mathcal{D}\left(g_z(1 - \beta)\right)
 
-where :math:`c_u` and :math:`c_v` are the gravity wave speeds at each transport node.
+where gravity is evaluated at the :math:`\zeta` nodes within the gradients.
+With the :ref:`summation by parts <eq:1.3>` identity between the gradient and divergence operators, the work done by the pressure gradients is then balanced by the change in potential energy, :math:`\rho g_z(1 - \beta)\zeta^2/2`, and the discrete energy budget closes even where gravity varies with latitude.
 
