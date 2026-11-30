@@ -23,6 +23,12 @@ The information is organized into separate sections, which can be read in any or
 
       :material-outlined:`calculate;5em`
 
+    .. grid-item-card::  Overtides
+      :text-align: center
+      :link: ./Overtides.html
+
+      :material-outlined:`tsunami;5em`
+
     .. grid-item-card::  Glossary
       :text-align: center
       :link: ./Glossary.html
@@ -40,4 +46,5 @@ The information is organized into separate sections, which can be read in any or
 
     ./Finite-Differences.rst
     ./Numerical-Methods.rst
+    ./Overtides.rst
     ./Glossary.rst
