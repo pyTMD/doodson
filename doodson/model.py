@@ -54,6 +54,8 @@ PROGRAM DEPENDENCIES:
 UPDATE HISTORY:
     Updated 11/2026: merge c-grid class into this module
         add radiative (Flather-type) open boundary conditions
+        add third-order upstream-biased momentum advection
+        advect velocities at u and v nodes to stabilize thin cells
         allow spatially variable quadratic drag coefficients
         add bathymetry and masks for u and v nodes
         build linear operators for transports
@@ -1267,7 +1269,56 @@ class BaseModel:
         # gravity at zeta nodes (pressure gradients and forcing)
         nl["g0"] = self._gravity("z").flatten()
         nl["gz"] = (1.0 - self.beta) * nl["g0"]
+        # second differences of velocities for upstream-biased advection
+        S2x = S["E"] + S["W"] - 2.0 * I
+        S2y = S["N"] + S["S"] - 2.0 * I
+        fu = mask_u.astype(np.float64)
+        fv = mask_v.astype(np.float64)
+        Cxu = self.d0(fu * (S["E"] @ fu) * (S["W"] @ fu)) @ S2x @ mu
+        Cyu = self.d0(fu * (S["N"] @ fu) * (S["S"] @ fu)) @ S2y @ mu
+        Cxv = self.d0(fv * (S["E"] @ fv) * (S["W"] @ fv)) @ S2x @ mv
+        Cyv = self.d0(fv * (S["N"] @ fv) * (S["S"] @ fv)) @ S2y @ mv
+        # curvatures at the upstream node of each advective flux
+        # x-fluxes of U at zeta nodes (between u nodes i and i+1)
+        nl["Czu+"] = Cxu.tocsr()
+        nl["Czu-"] = (S["E"] @ Cxu).tocsr()
+        # y-fluxes of V at zeta nodes (between v nodes j and j+1)
+        nl["Czv+"] = Cyv.tocsr()
+        nl["Czv-"] = (S["N"] @ Cyv).tocsr()
+        # y-fluxes of U at cell corners (between u nodes j-1 and j)
+        nl["Ccu+"] = (S["S"] @ Cyu).tocsr()
+        nl["Ccu-"] = Cyu.tocsr()
+        # x-fluxes of V at cell corners (between v nodes i-1 and i)
+        nl["Ccv+"] = (S["W"] @ Cxv).tocsr()
+        nl["Ccv-"] = Cxv.tocsr()
         return nl
+
+    @staticmethod
+    def _upstream(
+        Q: np.ndarray,
+        velocity: np.ndarray,
+        positive: np.ndarray,
+        negative: np.ndarray,
+        gamma: float,
+    ) -> np.ndarray:
+        """
+        Upstream-biased interpolation of a transported quantity to the
+        faces of the advective fluxes :cite:p:`Shchepetkin:2005eh`
+
+        Parameters
+        ----------
+        Q: np.ndarray
+            centered interpolation of the transported quantity
+        velocity: np.ndarray
+            advecting velocity at the faces
+        positive: np.ndarray
+            curvature at the upstream node for positive velocities
+        negative: np.ndarray
+            curvature at the upstream node for negative velocities
+        gamma: float
+            coefficient of the upstream curvature
+        """
+        return Q - gamma * np.where(velocity >= 0.0, positive, negative)
 
     def _total_depth(self, z: np.ndarray, node: str = "z") -> np.ndarray:
         """
@@ -1305,6 +1356,7 @@ class BaseModel:
         finite_amplitude: bool = True,
         advection: bool = True,
         drag: bool = True,
+        advection_scheme: str = "C2",
     ) -> np.ndarray:
         r"""
         Nonlinear terms of the shallow water equations for a (real) state
@@ -1331,6 +1383,11 @@ class BaseModel:
             include the momentum advection terms
         drag: bool, default True
             include the quadratic drag terms
+        advection_scheme: str, default "C2"
+            interpolation of the advected velocities to the flux faces
+
+            - ``'C2'``: centered second-order
+            - ``'U3'``: third-order upstream-biased :cite:p:`Shchepetkin:2005eh`
 
         Returns
         -------
@@ -1341,18 +1398,14 @@ class BaseModel:
         n = self.size
         U, V, z = state[:n], state[n : 2 * n], state[2 * n :]
         Nu, Nv = np.zeros(n), np.zeros(n)
-        # total depth at zeta nodes and cell corners
-        if advection and finite_amplitude:
-            Dz = self._total_depth(z, "z")
-            Dc = self._total_depth(z, "c")
-        elif advection:
-            Dz = self.H.flatten()
-            Dc = nl["Hc"]
+        # check advection scheme
+        if advection and advection_scheme.upper() not in ("C2", "U3"):
+            raise ValueError(f"Unknown advection scheme {advection_scheme}")
         # total depth at u and v nodes
-        if drag and finite_amplitude:
+        if finite_amplitude and (drag or advection):
             Du = self._total_depth(z, "u")
             Dv = self._total_depth(z, "v")
-        elif drag:
+        elif drag or advection:
             Du = self.Hu.flatten()
             Dv = self.Hv.flatten()
         # finite amplitude pressure gradients: -g zeta grad(zeta)
@@ -1364,12 +1417,27 @@ class BaseModel:
         if finite_amplitude and potential is not None:
             Nu += (nl["Azu"] @ z) * (nl["Gx"] @ (nl["g0"] * potential))
             Nv += (nl["Azv"] @ z) * (nl["Gy"] @ (nl["g0"] * potential))
-        # momentum advection in flux form: -div(U U / D)
+        # momentum advection in flux form: -div(U u)
         if advection:
+            # advecting transports at zeta nodes and cell corners
             Uz, Vz = nl["Auz"] @ U, nl["Avz"] @ V
-            UVc = (nl["Auc"] @ U) * (nl["Avc"] @ V) * self._inverse(Dc)
-            Nu -= nl["Gx"] @ (Uz**2 * self._inverse(Dz)) + nl["Dcu"] @ UVc
-            Nv -= nl["Gy"] @ (Vz**2 * self._inverse(Dz)) + nl["Dcv"] @ UVc
+            Uc, Vc = nl["Auc"] @ U, nl["Avc"] @ V
+            # advected velocities at u and v nodes
+            u = U * self._inverse(Du)
+            v = V * self._inverse(Dv)
+            # centered interpolation of velocities to the flux faces
+            uz, vz = nl["Auz"] @ u, nl["Avz"] @ v
+            uc, vc = nl["Auc"] @ u, nl["Avc"] @ v
+            if advection_scheme.upper() == "U3":
+                # upstream-biased interpolation (based on ROMS)
+                g = 1.0 / 8.0
+                uz = self._upstream(uz, Uz, nl["Czu+"] @ u, nl["Czu-"] @ u, g)
+                vz = self._upstream(vz, Vz, nl["Czv+"] @ v, nl["Czv-"] @ v, g)
+                uc = self._upstream(uc, Vc, nl["Ccu+"] @ u, nl["Ccu-"] @ u, g)
+                vc = self._upstream(vc, Uc, nl["Ccv+"] @ v, nl["Ccv-"] @ v, g)
+            # flux divergences of momentum (transports times velocities)
+            Nu -= nl["Gx"] @ (Uz * uz) + nl["Dcu"] @ (Vc * uc)
+            Nv -= nl["Gy"] @ (Vz * vz) + nl["Dcv"] @ (Uc * vc)
         # quadratic bottom drag: -c_d |U| U / D^2
         if drag:
             # speeds

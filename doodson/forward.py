@@ -29,6 +29,7 @@ PROGRAM DEPENDENCIES:
 UPDATE HISTORY:
     Updated 11/2026: add momentum advection and finite amplitude terms
         add radiative open boundary conditions for time stepping
+        add third-order upstream-biased momentum advection
         use total water depth for advection and finite amplitude forcing
         move linear operators to the base model class
         fix the Crank-Nicolson scheme and add astronomical forcing
@@ -105,6 +106,11 @@ class ForwardModel(BaseModel):
         - ``'explicit'``: quadratic bottom drag (explicit right-hand side term)
     advection: bool, default False
         include the momentum advection terms
+    advection_scheme: str, default "U3"
+        interpolation of the advected velocities to the flux faces
+
+        - ``'C2'``: centered second-order
+        - ``'U3'``: third-order upstream-biased
     finite_amplitude: bool, default False
         include the finite amplitude pressure gradients and forcing,
         and use the total water depth for the momentum advection and
@@ -127,6 +133,7 @@ class ForwardModel(BaseModel):
         self.ramp = kwargs.pop("ramp", 0.0)
         # nonlinear terms of the shallow water equations
         self.advection = bool(kwargs.pop("advection", False))
+        self.advection_scheme = str(kwargs.pop("advection_scheme", "U3"))
         self.finite_amplitude = bool(kwargs.pop("finite_amplitude", False))
         self.integration_scheme = str(kwargs.pop("integration_scheme", "AB2"))
         # set initial model
@@ -431,6 +438,7 @@ class ForwardModel(BaseModel):
             finite_amplitude=self.finite_amplitude,
             advection=self.advection,
             drag=self.explicit_drag,
+            advection_scheme=self.advection_scheme,
         )[self.imask]
         # integrate using Adams-Bashforth
         if self.integration_scheme.upper() == "AB1" or self._N[1] is None:
@@ -477,6 +485,8 @@ class ForwardModel(BaseModel):
         attributes["dt"] = float(self.dt)
         attributes["ramp"] = float(self.ramp)
         attributes["advection"] = str(self.advection)
+        if self.advection:
+            attributes["advection_scheme"] = str(self.advection_scheme.upper())
         attributes["finite_amplitude"] = str(self.finite_amplitude)
         attributes["integration_scheme"] = str(self.integration_scheme.upper())
         # model time zero in Modified Julian Days
@@ -529,6 +539,24 @@ class ForwardModel(BaseModel):
     def is_nonlinear(self) -> bool:
         """Model includes explicit nonlinear terms"""
         return self.advection or self.finite_amplitude or self.explicit_drag
+
+    def __validate__(self):
+        """Check if class inputs are appropriate"""
+        super().__validate__()
+        # check integration scheme
+        if self.is_nonlinear:
+            assert isinstance(self.integration_scheme, str)
+            integration_scheme = self.integration_scheme.upper()
+            if integration_scheme not in ("AB1", "AB2", "AB3"):
+                msg = f"Unknown integration scheme {integration_scheme}"
+                raise ValueError(msg)
+        # check advection scheme
+        if self.advection:
+            assert isinstance(self.advection_scheme, str)
+            advection_scheme = self.advection_scheme.upper()
+            if advection_scheme not in ("C2", "U3"):
+                msg = f"Unknown advection scheme {advection_scheme}"
+                raise ValueError(msg)
 
     def __str__(self):
         """String representation of the ``doodson.ForwardModel`` object"""
