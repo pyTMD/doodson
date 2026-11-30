@@ -240,6 +240,7 @@ pytest-cov = "*"
 pytest-xdist = "*"
 
 [tool.pixi.feature.doc.dependencies]
+cmocean = "*"
 docutils = ">=0.17"
 graphviz = "*"
 ipympl = "*"

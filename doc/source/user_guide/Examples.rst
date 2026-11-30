@@ -13,6 +13,7 @@ Examples
    :hidden:
 
    ../notebooks/Demo-Forward-Model
+   ../notebooks/Demo-Rotated-Transports
 
 .. grid:: 1 2 4 4
 
@@ -21,3 +22,9 @@ Examples
       :img-top: ../_assets/demo_forward_model.png
       :link: ../notebooks/Demo-Forward-Model.html
       :link-alt: Simulates and animates the tides of an idealized basin
+
+    .. grid-item-card:: Rotated Transports
+      :text-align: center
+      :img-top: ../_assets/demo_rotated_transports.png
+      :link: ../notebooks/Demo-Rotated-Transports.html
+      :link-alt: Converts model transports to eastward and northward components
