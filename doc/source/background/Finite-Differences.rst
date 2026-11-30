@@ -11,7 +11,7 @@ Arakawa C-Grid
 ==============
 
 For finite-difference models, the equations are discretized on a grid :cite:p:`Egbert:2002ge,Primeau:2007ie`.
-Arakawa C-grids stagger the elevation and transport nodes, with elevations :math:`\zeta` located at the cell centers, :math:`U` transports are located on the western faces, and :math:`V` transports are located on the southern faces.
+Arakawa C-grids stagger the elevation and transport nodes, with elevations :math:`\zeta` located at the cell centers, :math:`U` transports are located on the western faces, and :math:`V` transports are located on the southern faces :cite:p:`Kantha:2000hh`.
 Grids that span 360 degrees of longitude are made to be periodic in the :math:`x`-direction.
 
 .. plot:: ./background/c-grid.py

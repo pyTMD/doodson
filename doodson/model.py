@@ -705,6 +705,12 @@ class BaseModel:
         time step in seconds
     """
 
+    _boundary_schemes = ("clamped", "radiative")
+    _bottom_drag_schemes = ("linear", "implicit", "explicit")
+    _coriolis_schemes = ("f-plane", "beta-plane", "full")
+    _integration_schemes = ("AB1", "AB2", "AB3")
+    _advection_schemes = ("C2", "U3", "VI", "AH")
+
     def __init__(self, grid: CGrid, constituents: list = [], **kwargs):
         # set initial attributes
         # set the finite difference Arakawa c-grid
@@ -1291,6 +1297,26 @@ class BaseModel:
         # x-fluxes of V at cell corners (between v nodes i-1 and i)
         nl["Ccv+"] = (S["W"] @ Cxv).tocsr()
         nl["Ccv-"] = Cxv.tocsr()
+        # vector-invariant advection: relative vorticity at cell corners
+        # (circulation around the corners with no-slip at the coasts)
+        idy_u = self.d0(self._inverse(m["u"]["dy"]))
+        idx_v = self.d0(self._inverse(m["v"]["dx"]))
+        nl["Vcu"] = (idy_u @ (I - S["S"]) @ mu).tocsr()
+        nl["Vcv"] = (idx_v @ (I - S["W"]) @ mv).tocsr()
+        # averages from corners to u and v nodes (transposes of the
+        # averages to corners for energy conservation)
+        nl["Acu"] = nl["Auc"].T.tocsr()
+        nl["Acv"] = nl["Avc"].T.tocsr()
+        # areas at cell corners and inverse areas at u and v nodes
+        nl["Ac"] = nl["Azc"] @ m["z"]["area"]
+        nl["iAu"] = mask_u * self._inverse(m["u"]["area"])
+        nl["iAv"] = mask_v * self._inverse(m["v"]["area"])
+        # v nodes coupled to each u node through the vorticity fluxes
+        # (sharing the southern or northern end corner of the u node)
+        # and their transposes (u nodes coupled to each v node)
+        P = [I, S["N"], S["W"], S["N"] @ S["W"]]
+        nl["Pvu"] = [(mu @ p @ mv).tocsr() for p in P]
+        nl["Puv"] = [p.T.tocsr() for p in nl["Pvu"]]
         return nl
 
     @staticmethod
@@ -1360,6 +1386,7 @@ class BaseModel:
     ) -> np.ndarray:
         r"""
         Nonlinear terms of the shallow water equations for a (real) state
+        :cite:p:`Kantha:2000hh`
 
         .. math::
             N_U = -g\zeta\nabla\left(\zeta - \zeta_{p}\right)
@@ -1388,6 +1415,8 @@ class BaseModel:
 
             - ``'C2'``: centered second-order
             - ``'U3'``: third-order upstream-biased :cite:p:`Shchepetkin:2005eh`
+            - ``'VI'``: vector-invariant :cite:p:`Sadourny:1975io`
+            - ``'AH'``: vector-invariant (weighted) :cite:p:`Arakawa:1990ch`
 
         Returns
         -------
@@ -1398,9 +1427,21 @@ class BaseModel:
         n = self.size
         U, V, z = state[:n], state[n : 2 * n], state[2 * n :]
         Nu, Nv = np.zeros(n), np.zeros(n)
-        # check advection scheme
-        if advection and advection_scheme.upper() not in ("C2", "U3"):
-            raise ValueError(f"Unknown advection scheme {advection_scheme}")
+        # verify the advection scheme is valid
+        advection_scheme = str(advection_scheme).upper()
+        if advection and advection_scheme not in self._advection_schemes:
+            raise ValueError(f"Unknown advection scheme: {advection_scheme}")
+        elif advection and advection_scheme == "AH":
+            # using Arakawa-Hsu triad weighting
+            weights = "triad"
+            vector_invariant = True
+        elif advection and advection_scheme == "VI":
+            # using Sadourny corner weighting
+            weights = "corner"
+            vector_invariant = True
+        else:
+            weights = None
+            vector_invariant = False
         # total depth at u and v nodes
         if finite_amplitude and (drag or advection):
             Du = self._total_depth(z, "u")
@@ -1417,8 +1458,22 @@ class BaseModel:
         if finite_amplitude and potential is not None:
             Nu += (nl["Azu"] @ z) * (nl["Gx"] @ (nl["g0"] * potential))
             Nv += (nl["Azv"] @ z) * (nl["Gy"] @ (nl["g0"] * potential))
+        # momentum advection in vector-invariant form
+        if vector_invariant:
+            # get advective tendencies of the transports at u and v nodes
+            Nau, Nav = self._vector_invariant(
+                U,
+                V,
+                z,
+                Du,
+                Dv,
+                finite_amplitude=finite_amplitude,
+                weights=weights,
+            )
+            Nu += Nau
+            Nv += Nav
         # momentum advection in flux form: -div(U u)
-        if advection:
+        elif advection:
             # advecting transports at zeta nodes and cell corners
             Uz, Vz = nl["Auz"] @ U, nl["Avz"] @ V
             Uc, Vc = nl["Auc"] @ U, nl["Avc"] @ V
@@ -1428,7 +1483,7 @@ class BaseModel:
             # centered interpolation of velocities to the flux faces
             uz, vz = nl["Auz"] @ u, nl["Avz"] @ v
             uc, vc = nl["Auc"] @ u, nl["Avc"] @ v
-            if advection_scheme.upper() == "U3":
+            if advection_scheme == "U3":
                 # upstream-biased interpolation (based on ROMS)
                 g = 1.0 / 8.0
                 uz = self._upstream(uz, Uz, nl["Czu+"] @ u, nl["Czu-"] @ u, g)
@@ -1447,6 +1502,101 @@ class BaseModel:
             Nu -= nl["cu"] * speed_u * U * self._inverse(Du**2)
             Nv -= nl["cv"] * speed_v * V * self._inverse(Dv**2)
         return np.r_[Nu, Nv, np.zeros(n)]
+
+    def _vector_invariant(
+        self,
+        U: np.ndarray,
+        V: np.ndarray,
+        z: np.ndarray,
+        Du: np.ndarray,
+        Dv: np.ndarray,
+        finite_amplitude: bool = False,
+        weights: str = "corner",
+    ) -> tuple:
+        r"""
+        Momentum advection in vector-invariant form with energy-conserving
+        relative vorticity fluxes :cite:p:`Sadourny:1975io,Arakawa:1990ch`
+
+        .. math::
+            N_U = D_u\left(\zeta v - \partial_x K\right), \qquad
+            N_V = -D_v\left(\zeta u + \partial_y K\right)
+
+        where :math:`\zeta` is the relative vorticity at the cell corners
+        and :math:`K = (u^2 + v^2)/2` is the kinetic energy per unit mass
+        at the zeta nodes.
+
+        Parameters
+        ----------
+        U: np.ndarray
+            transports at u nodes (m\ :sup:`2`/s)
+        V: np.ndarray
+            transports at v nodes (m\ :sup:`2`/s)
+        z: np.ndarray
+            elevations at zeta nodes (m)
+        Du: np.ndarray
+            water column thickness at u nodes (m)
+        Dv: np.ndarray
+            water column thickness at v nodes (m)
+        finite_amplitude: bool, default False
+            use the total water depth at the cell corners
+        weights: str, default "corner"
+            method of weighting the vorticity fluxes
+
+            - ``'corner'``: average vorticity at the corners of each node
+            - ``'triad'``: weight vorticity fluxes by the three corners
+              touching either node :cite:p:`Arakawa:1990ch`
+
+        Returns
+        -------
+        Nu: np.ndarray
+            advective tendencies of the transports at u nodes
+        Nv: np.ndarray
+            advective tendencies of the transports at v nodes
+        """
+        nl = self._nonlinear_operators
+        # velocities at u and v nodes
+        u = U * self._inverse(Du)
+        v = V * self._inverse(Dv)
+        # relative vorticity and water column thickness at cell corners
+        zeta = nl["Vcv"] @ v - nl["Vcu"] @ u
+        Dc = self._total_depth(z, "c") if finite_amplitude else nl["Hc"]
+        # area-weighted relative vorticity divided by depth at corners
+        q = nl["Ac"] * zeta * self._inverse(Dc)
+        # energy-conserving vorticity fluxes
+        Ux = np.zeros_like(U)
+        Vx = np.zeros_like(V)
+        # weight vorticity fluxes by three corners touching either node
+        # or use average vorticity at corners of each node
+        if weights.lower() == "triad":
+            # Arakawa and Hsu (1990) triads (Equations 5.12-5.15)
+            # for the pairs of u and v nodes sharing each corner
+            S = self._shifts
+            qN = S["N"] @ q
+            qE = S["E"] @ q
+            qW = S["W"] @ q
+            qc = q + qN
+            T = [
+                qc + qE,
+                qc + S["N"] @ qE,
+                qc + qW,
+                qc + S["N"] @ qW,
+            ]
+            for i, wgt in enumerate(T):
+                Ux += wgt * (nl["Pvu"][i] @ V) / 12.0
+                Vx += nl["Puv"][i] @ (wgt * U) / 12.0
+        elif weights.lower() == "corner":
+            Ux[:] = nl["Acu"] @ (q * (nl["Avc"] @ V))
+            Vx[:] = nl["Acv"] @ (q * (nl["Auc"] @ U))
+        else:
+            raise ValueError(f"Unknown vorticity flux weights: {weights}")
+        # calculate the advective tendencies
+        Nu = Du * nl["iAu"] * Ux
+        Nv = -Dv * nl["iAv"] * Vx
+        # kinetic energy per unit mass at zeta nodes
+        K = 0.5 * (nl["Auz"] @ u**2 + nl["Avz"] @ v**2)
+        Nu -= Du * (nl["Gx"] @ K)
+        Nv -= Dv * (nl["Gy"] @ K)
+        return Nu, Nv
 
     def _potential_elevation(self, c: str) -> np.ndarray:
         """
@@ -1891,7 +2041,7 @@ class BaseModel:
         assert isinstance(self.beta, (int, float))
         assert isinstance(self.sal, dict)
         assert isinstance(self.bottom_drag, str)
-        assert self.bottom_drag.lower() in ("linear", "implicit", "explicit")
+        assert self.bottom_drag.lower() in self._bottom_drag_schemes
         assert isinstance(self.c_drag, (int, float, np.ndarray))
         if isinstance(self.c_drag, np.ndarray):
             assert np.shape(self.c_drag) == self.shape
@@ -1900,7 +2050,7 @@ class BaseModel:
         assert isinstance(self.nu, (int, float))
         assert isinstance(self.coriolis, (str, NoneType))
         if self.coriolis is not None:
-            assert self.coriolis.lower() in ("f-plane", "beta-plane", "full")
+            assert self.coriolis.lower() in self._coriolis_schemes
         assert isinstance(self.lat_0, (int, float, NoneType))
         if self.lat_0 is not None:
             assert -90.0 <= self.lat_0 <= 90.0
@@ -1908,7 +2058,7 @@ class BaseModel:
         assert isinstance(self.dt, (int, float))
         assert np.shape(self.ob) == self.shape
         assert isinstance(self.boundary_condition, str)
-        assert self.boundary_condition.lower() in ("clamped", "radiative")
+        assert self.boundary_condition.lower() in self._boundary_schemes
 
     def __str__(self):
         """String representation of the ``doodson.BaseModel`` object"""

@@ -111,6 +111,10 @@ class ForwardModel(BaseModel):
 
         - ``'C2'``: centered second-order
         - ``'U3'``: third-order upstream-biased
+        - ``'VI'``: vector-invariant with energy-conserving vorticity
+          fluxes :cite:p:`Sadourny:1975io`
+        - ``'AH'``: vector-invariant with energy-conserving vorticity
+          fluxes weighted by triads of corners :cite:p:`Arakawa:1990ch`
     finite_amplitude: bool, default False
         include the finite amplitude pressure gradients and forcing,
         and use the total water depth for the momentum advection and
@@ -547,14 +551,14 @@ class ForwardModel(BaseModel):
         if self.is_nonlinear:
             assert isinstance(self.integration_scheme, str)
             integration_scheme = self.integration_scheme.upper()
-            if integration_scheme not in ("AB1", "AB2", "AB3"):
+            if integration_scheme not in self._integration_schemes:
                 msg = f"Unknown integration scheme {integration_scheme}"
                 raise ValueError(msg)
         # check advection scheme
         if self.advection:
             assert isinstance(self.advection_scheme, str)
             advection_scheme = self.advection_scheme.upper()
-            if advection_scheme not in ("C2", "U3"):
+            if advection_scheme not in self._advection_schemes:
                 msg = f"Unknown advection scheme {advection_scheme}"
                 raise ValueError(msg)
 

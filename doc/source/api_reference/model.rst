@@ -2,7 +2,7 @@
 ``doodson.model``
 =================
 
-- Base classes for estimating tidal constituents using hydrodynamic modeling on Arakawa-C grids :cite:p:`Dietrich:1980ua,Pugh:2014di`
+- Base classes for estimating tidal constituents using hydrodynamic modeling on Arakawa-C grids :cite:p:`Dietrich:1980ua,Kantha:2000hh,Pugh:2014di`
 
 `Source code`__
 
