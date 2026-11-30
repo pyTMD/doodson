@@ -28,6 +28,7 @@ PROGRAM DEPENDENCIES:
 
 UPDATE HISTORY:
     Updated 11/2026: add momentum advection and finite amplitude terms
+        add radiative open boundary conditions for time stepping
         use total water depth for advection and finite amplitude forcing
         move linear operators to the base model class
         fix the Crank-Nicolson scheme and add astronomical forcing
@@ -253,12 +254,17 @@ class ForwardModel(BaseModel):
         # using a Crank-Nicolson scheme for the time step
         A = (I + (self.dt / 2.0) * L).tolil()
         B = (I - (self.dt / 2.0) * L).tolil()
-        # replace equations at open boundary nodes
-        for i in self._iob_state:
-            A.rows[i] = [i]
-            A.data[i] = [1.0]
-            B.rows[i] = []
-            B.data[i] = []
+        # equations for boundary nodes
+        if self.has_radiative:
+            # radiation rates at open boundary nodes
+            self._gamma = self._radiation[self._iob]
+        else:
+            # replace equations at clamped open boundary nodes
+            for i in self._iob_state:
+                A.rows[i] = [i]
+                A.data[i] = [1.0]
+                B.rows[i] = []
+                B.data[i] = []
         # prefactor operators for inversion (LU decomposition)
         # function for solving the sparse linear system
         self.solver = scipy.sparse.linalg.factorized(A.tocsc())
@@ -393,7 +399,11 @@ class ForwardModel(BaseModel):
             N = self.integrate()
             b += self.dt * N
         # enforce the boundary conditions at the next time step
-        if self.has_ob:
+        if self.has_radiative:
+            # radiation toward the external elevations (Crank-Nicolson)
+            ob = self.boundary(t0) + self.boundary(t1)
+            b[self._iob_state] += (self.dt / 2.0) * self._gamma * ob
+        elif self.has_ob:
             b[self._iob_state] = self.boundary(t1)
         # solve for the state at the next time step
         self._s = self.solver(b)
