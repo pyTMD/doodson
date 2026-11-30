@@ -73,6 +73,9 @@ dev = [
     "pytest-cov",
     "pytest-xdist",
 ]
+umfpack = [
+    "scikit-umfpack",
+]
 
 [project.scripts]
 
@@ -152,6 +155,7 @@ doodson = { path = ".", editable = true }
 default = { solve-group = "default" }
 dev = { features = ["dev"], solve-group = "default" }
 doc = { features = ["dev", "doc"], solve-group = "default" }
+umfpack = { features = ["solver-umfpack"], solve-group = "umfpack" }
 
 [tool.pixi.tasks.start]
 cmd = "jupyter lab"
@@ -220,6 +224,7 @@ default-environment = "dev"
 description = "Run flake8 to check for compilation errors"
 
 [tool.pixi.dependencies]
+h5py = "*"
 numpy = "*"
 pyproj = "*"
 pyTMD = "*"
@@ -245,3 +250,6 @@ sphinx-argparse = "*"
 sphinxcontrib-bibtex = "*"
 sphinx-design = "*"
 sphinx_rtd_theme = "*"
+
+[tool.pixi.feature.solver-umfpack.dependencies]
+scikit-umfpack = "*"

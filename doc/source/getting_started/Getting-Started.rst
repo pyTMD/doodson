@@ -99,6 +99,9 @@ Solvers
 :py:class:`doodson.ForwardModel` steps the model forward in time [see :ref:`time-stepping`] and can use non-linear parameters such as :ref:`quadratic bottom drag <bottom-drag>`.
 Harmonic constants can be calculated by recording the model states during a run [see :ref:`forward-harmonic-analysis`]
 
+All models use the sparse direct solvers in ``scipy``, which use `SuperLU <https://portal.nersc.gov/project/sparse/superlu/>`_ or `UMFPACK <https://github.com/scikit-umfpack/scikit-umfpack>`_ backends.
+UMFPACK (a component of `SuiteSparse <https://people.engr.tamu.edu/davis/suitesparse.html>`_) can factorize the systems much faster than SuperLU for larger grids, but may also have slower individual solve times.
+
 .. _model-outputs:
 
 Outputs
