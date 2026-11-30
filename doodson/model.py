@@ -53,6 +53,7 @@ PROGRAM DEPENDENCIES:
 
 UPDATE HISTORY:
     Updated 11/2026: merge c-grid class into this module
+        add radiative (Flather-type) open boundary conditions
         allow spatially variable quadratic drag coefficients
         add bathymetry and masks for u and v nodes
         build linear operators for transports
@@ -693,6 +694,11 @@ class BaseModel:
         include the astronomical tide generating force
     ob: np.ndarray or NoneType, default None
         open boundary mask at zeta nodes
+    boundary_condition: str, default "clamped"
+        condition at the open boundary nodes
+
+        - ``'clamped'``: prescribed elevations
+        - ``'radiative'``: radiation condition with external elevations
     dt: float, default 30.0
         time step in seconds
     """
@@ -738,6 +744,8 @@ class BaseModel:
         self.astronomical = True
         # open boundary mask
         self.ob = None
+        # open boundary condition
+        self.boundary_condition = "clamped"
         # time step
         self.dt = 30.0
         # set optional fields or redefine constants
@@ -1132,22 +1140,79 @@ class BaseModel:
         gz = self.d0((1.0 - self.beta) * self._gravity("z"))
         Puz = self.d0(self.Hu.flatten()) @ ops["Gx"] @ gz
         Pvz = self.d0(self.Hv.flatten()) @ ops["Gy"] @ gz
+        # radiation through open faces of the boundary nodes
+        Rzz = self.d0(self._radiation) if self.has_radiative else None
         # operator for the linear shallow water model dynamics
         # with viscous terms and coriolis effects
         #     __u__ __v__ __z__
         #  u |_____|_____|_____|
         #  v |_____|_____|_____|
         #  z |_____|_____|_____|
-        Z = None
         L = scipy.sparse.block_array(
             [
                 [mu @ Kuu @ mu, mu @ Cuv @ mv, mu @ Puz],
                 [mv @ Cvu @ mu, mv @ Kvv @ mv, mv @ Pvz],
-                [ops["Dx"] @ mu, ops["Dy"] @ mv, Z],
+                [ops["Dx"] @ mu, ops["Dy"] @ mv, Rzz],
             ],
             format="csr",
         )
         return L
+
+    @reify
+    def _open_faces(self) -> np.ndarray:
+        r"""
+        Lengths of the open faces of the boundary nodes divided by the
+        areas of the boundary cells (m\ :sup:`-1`)
+
+        Find sides of open boundary nodes that are on the edges of the grid
+
+        Nodes at the corners of the grid are only open on the sides that
+        are shared with neighboring open boundary nodes (unless isolated)
+        """
+        ob = self.ob.astype(bool)
+        m = self.grid._metrics["z"]
+        # open boundary nodes with neighbors along a row or a column
+        along_x = self.grid._west(ob, False) | self.grid._east(ob, False)
+        along_y = self.grid._south(ob, False) | self.grid._north(ob, False)
+        isolated = np.logical_not(along_x | along_y)
+        # corners are only open on the edges the boundary runs along
+        non_corner = np.ones(self.shape, dtype=bool)
+        if not self.grid.is_global:
+            non_corner[0, 0] = False
+            non_corner[0, -1] = False
+            non_corner[-1, 0] = False
+            non_corner[-1, -1] = False
+        # open boundary cells for each direction
+        open_sn = ob & (non_corner | along_x | isolated)
+        open_we = ob & (non_corner | along_y | isolated)
+        # southern and northern faces on the first and last rows
+        sn = np.zeros(self.shape)
+        sn[0, :] = 1.0
+        sn[-1, :] = 1.0
+        # western and eastern faces on the first and last columns
+        we = np.zeros(self.shape)
+        if not self.grid.is_global:
+            we[:, 0] = 1.0
+            we[:, -1] = 1.0
+        # lengths of the open faces divided by the cell areas
+        faces = (sn * open_sn).flatten() * m["dx"]
+        faces += (we * open_we).flatten() * m["dy"]
+        return faces * self._inverse(m["area"])
+
+    @property
+    def _radiation(self) -> np.ndarray:
+        r"""
+        Rates of the radiation condition at zeta nodes
+        (s\ :sup:`-1`)
+
+        .. math::
+            \gamma = \frac{c\,\ell}{A}, \qquad c = \sqrt{(1-\beta)gH}
+        """
+        # squared gravity wave speed at zeta nodes (consistent with the
+        # pressure gradient terms using gravity at zeta nodes)
+        g = (1.0 - self.beta) * self._gravity("z").flatten()
+        c = np.sqrt(g * self.H.flatten())
+        return c * self._open_faces
 
     @reify
     def _nonlinear_operators(self) -> dict:
@@ -1393,7 +1458,7 @@ class BaseModel:
         A = (1j * omega * I + L)[self.imask, :][:, self.imask]
         # replace the continuity equations at open boundary nodes
         # with the prescribed elevations
-        if self.has_ob:
+        if self.has_ob and not self.has_radiative:
             A = A.tolil()
             for i in self._iob_state:
                 A.rows[i] = [i]
@@ -1418,13 +1483,21 @@ class BaseModel:
             right-hand side for the valid nodes
         """
         b = self._forcing(c)[self.imask]
-        if self.has_ob:
-            if ob is not None:
-                name = f"{c} open boundary elevations"
-                ob = self.grid._organize(ob, name, dtype=np.complex128)
-                b[self._iob_state] = ob.flatten()[self._iob]
-            else:
-                b[self._iob_state] = 0.0
+        if not self.has_ob:
+            return b
+        # external elevations at open boundary nodes
+        if ob is not None:
+            name = f"{c} open boundary elevations"
+            ob = self.grid._organize(ob, name, dtype=np.complex128)
+            ob = ob.flatten()[self._iob]
+        else:
+            ob = 0.0
+        if self.has_radiative:
+            # radiation of the difference from the external elevations
+            b[self._iob_state] += self._radiation[self._iob] * ob
+        else:
+            # prescribed elevations
+            b[self._iob_state] = ob
         return b
 
     def solve(self, c: str | list | None = None, ob: dict | None = None):
@@ -1663,6 +1736,9 @@ class BaseModel:
             attributes["lat_0"] = float(90.0 - np.degrees(self._theta_0))
         # open boundary conditions
         attributes["open_boundary"] = str(self.has_ob)
+        if self.has_ob:
+            boundary_condition = self.boundary_condition.lower()
+            attributes["boundary_condition"] = str(boundary_condition)
         # coordinate reference system
         attributes["crs"] = self.grid.crs.to_wkt()
         # grid parameters
@@ -1732,6 +1808,11 @@ class BaseModel:
         return bool(np.any(self.ob))
 
     @property
+    def has_radiative(self) -> bool:
+        """Defines if the model has radiative open boundary conditions"""
+        return self.has_ob and (self.boundary_condition.lower() == "radiative")
+
+    @property
     def has_sal(self) -> bool:
         """Defines if self-attraction and loading elevations are prescribed"""
         return bool(self.sal)
@@ -1758,6 +1839,8 @@ class BaseModel:
         assert isinstance(self.min_depth, (int, float))
         assert isinstance(self.dt, (int, float))
         assert np.shape(self.ob) == self.shape
+        assert isinstance(self.boundary_condition, str)
+        assert self.boundary_condition.lower() in ("clamped", "radiative")
 
     def __str__(self):
         """String representation of the ``doodson.BaseModel`` object"""
