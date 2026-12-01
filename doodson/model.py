@@ -1311,6 +1311,14 @@ class BaseModel:
         nl["Ac"] = nl["Azc"] @ m["z"]["area"]
         nl["iAu"] = mask_u * self._inverse(m["u"]["area"])
         nl["iAv"] = mask_v * self._inverse(m["v"]["area"])
+        # divergence of the transports at zeta nodes
+        nl["Dzu"] = (ops["Dx"] @ mu).tocsr()
+        nl["Dzv"] = (ops["Dy"] @ mv).tocsr()
+        # area-weighted averages from zeta nodes to u and v nodes
+        # (transposes of the averages for the kinetic energy)
+        Az = self.d0(m["z"]["area"])
+        nl["Wzu"] = (self.d0(nl["iAu"]) @ nl["Auz"].T @ Az).tocsr()
+        nl["Wzv"] = (self.d0(nl["iAv"]) @ nl["Avz"].T @ Az).tocsr()
         # v nodes coupled to each u node through the vorticity fluxes
         # (sharing the southern or northern end corner of the u node)
         # and their transposes (u nodes coupled to each v node)
@@ -1518,8 +1526,10 @@ class BaseModel:
         relative vorticity fluxes :cite:p:`Sadourny:1975io,Arakawa:1990ch`
 
         .. math::
-            N_U = D_u\left(\zeta v - \partial_x K\right), \qquad
+            N_U = D_u\left(\zeta v - \partial_x K\right)
+            - u\,\nabla\cdot\mathbf{U}, \qquad
             N_V = -D_v\left(\zeta u + \partial_y K\right)
+            - v\,\nabla\cdot\mathbf{U}
 
         where :math:`\zeta` is the relative vorticity at the cell corners
         and :math:`K = (u^2 + v^2)/2` is the kinetic energy per unit mass
@@ -1596,6 +1606,12 @@ class BaseModel:
         K = 0.5 * (nl["Auz"] @ u**2 + nl["Avz"] @ v**2)
         Nu -= Du * (nl["Gx"] @ K)
         Nv -= Dv * (nl["Gy"] @ K)
+        # changes in the water column thicknesses (from the divergence
+        # of the transports) converting from velocity to transport
+        # tendencies: -u div(U) and -v div(U)
+        div = nl["Dzu"] @ U + nl["Dzv"] @ V
+        Nu -= u * (nl["Wzu"] @ div)
+        Nv -= v * (nl["Wzv"] @ div)
         return Nu, Nv
 
     def _potential_elevation(self, c: str) -> np.ndarray:
