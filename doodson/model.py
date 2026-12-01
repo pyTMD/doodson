@@ -118,6 +118,9 @@ class CGrid:
         average angular rotation rate of the Earth (radians/s)
     assume_spherical: bool, default True
         use a spherical Earth for the step sizes of geographic grids
+    dry_height: float, default 0.0
+        maximum height above sea level (negative bathymetry) of cells
+        that are included as valid nodes for wetting and drying (m)
     """
 
     # 360 degrees
@@ -145,6 +148,8 @@ class CGrid:
         self.Omega = 7292115e-11
         # use a spherical Earth for geographic step sizes
         self.assume_spherical = True
+        # maximum height of cells that can be wetted [m]
+        self.dry_height = 0.0
         # set optional fields or redefine constants
         for key, val in kwargs.items():
             # coordinate reference system has already been set
@@ -312,20 +317,25 @@ class CGrid:
         mask: np.ndarray, xr.DataArray or None, default None
             valid (wet) mask at grid centers
 
-            Default is where the bathymetry is greater than 0
+            Default is where the bathymetry is greater than
+            the negative of ``dry_height``
         """
         # enforce dimension order and check against the grid
         hz = self._organize(hz, "Bathymetry", dtype=np.float64)
         # replace invalid values
         self.hz = np.where(np.isfinite(hz), hz, 0.0)
         # construct the mask for zeta nodes
+        # (including cells that can be wetted)
+        valid = np.isfinite(hz) & (self.hz > -self.dry_height)
+        if self.dry_height == 0.0:
+            valid &= self.hz > 0
         if mask is None:
-            # find where bathymetry is greater than 0
-            self.mask_z = (self.hz > 0).astype(int)
+            # find where bathymetry is greater than -dry_height
+            self.mask_z = valid.astype(int)
         else:
             # validate input mask and combine with bathymetry mask
             mask = self._organize(mask, "Mask", dtype=bool)
-            self.mask_z = (mask & (self.hz > 0)).astype(int)
+            self.mask_z = (mask & valid).astype(int)
         return self
 
     def _organize(self, val, name: str, dtype=np.float64) -> np.ndarray:
@@ -621,6 +631,8 @@ class CGrid:
         assert isinstance(self.GM, (int, float))
         assert isinstance(self.Omega, (int, float))
         assert isinstance(self.assume_spherical, bool)
+        assert isinstance(self.dry_height, (int, float))
+        assert self.dry_height >= 0.0
 
     def __str__(self):
         """String representation of the ``doodson.CGrid`` object"""
@@ -1383,6 +1395,37 @@ class BaseModel:
             raise ValueError(f"Unknown node type: {node}")
         return np.maximum(D, self.min_depth) * (H > 0)
 
+    def _wet_depth(
+        self, z: np.ndarray, node: str = "z", floor: float = 0.0
+    ) -> np.ndarray:
+        """
+        Total water column thickness :math:`D = h + \\zeta` at the
+        nodes using the unclamped bathymetry :math:`h` (which can be
+        negative for cells that can be wetted), limited to a floor
+
+        Parameters
+        ----------
+        z: np.ndarray
+            real elevations at zeta nodes (m)
+        node: str, default "z"
+            node type (``'z'``, ``'u'`` or ``'v'``)
+        floor: float, default 0.0
+            minimum total depth (m)
+        """
+        nl = self._nonlinear_operators
+        if node == "z":
+            mask = self.grid.mask_z.flatten()
+            D = self.grid.hz.flatten() + z
+        elif node == "u":
+            mask = self.grid.mask_u.flatten()
+            D = self.grid.hu.flatten() + nl["Azu"] @ z
+        elif node == "v":
+            mask = self.grid.mask_v.flatten()
+            D = self.grid.hv.flatten() + nl["Azv"] @ z
+        else:
+            raise ValueError(f"Unknown node type: {node}")
+        return np.maximum(D, floor) * mask
+
     def _nonlinear_terms(
         self,
         state: np.ndarray,
@@ -1391,6 +1434,7 @@ class BaseModel:
         advection: bool = True,
         drag: bool = True,
         advection_scheme: str = "C2",
+        critical_depth: float | None = None,
     ) -> np.ndarray:
         r"""
         Nonlinear terms of the shallow water equations for a (real) state
@@ -1425,6 +1469,8 @@ class BaseModel:
             - ``'U3'``: third-order upstream-biased :cite:p:`Shchepetkin:2005eh`
             - ``'VI'``: vector-invariant :cite:p:`Sadourny:1975io`
             - ``'AH'``: vector-invariant (weighted) :cite:p:`Arakawa:1990ch`
+        critical_depth: float or None, default None
+            minimum total depth of wet cells for wetting and drying (m)
 
         Returns
         -------
@@ -1450,22 +1496,40 @@ class BaseModel:
         else:
             weights = None
             vector_invariant = False
+        wetting_drying = critical_depth is not None
         # total depth at u and v nodes
-        if finite_amplitude and (drag or advection):
+        if wetting_drying and (drag or advection):
+            Du = self._wet_depth(z, "u", floor=critical_depth)
+            Dv = self._wet_depth(z, "v", floor=critical_depth)
+        elif finite_amplitude and (drag or advection):
             Du = self._total_depth(z, "u")
             Dv = self._total_depth(z, "v")
         elif drag or advection:
             Du = self.Hu.flatten()
             Dv = self.Hv.flatten()
-        # finite amplitude pressure gradients: -g zeta grad(zeta)
+        # differences between the total depths and the (clamped)
+        # depths used in the linear pressure gradients and forcing
+        if wetting_drying:
+            dDu = self._wet_depth(z, "u") - self.Hu.flatten()
+            dDv = self._wet_depth(z, "v") - self.Hv.flatten()
+        elif finite_amplitude:
+            dDu, dDv = nl["Azu"] @ z, nl["Azv"] @ z
+        # finite amplitude pressure gradients: -g (D - H) grad(zeta)
         if finite_amplitude:
-            Nu -= (nl["Azu"] @ z) * (nl["Gx"] @ (nl["gz"] * z))
-            Nv -= (nl["Azv"] @ z) * (nl["Gy"] @ (nl["gz"] * z))
-        # finite amplitude forcing: g zeta grad(zeta_p)
+            Nu -= dDu * (nl["Gx"] @ (nl["gz"] * z))
+            Nv -= dDv * (nl["Gy"] @ (nl["gz"] * z))
+        # finite amplitude forcing: g (D - H) grad(zeta_p)
         # (consistent with the linear forcing terms)
         if finite_amplitude and potential is not None:
-            Nu += (nl["Azu"] @ z) * (nl["Gx"] @ (nl["g0"] * potential))
-            Nv += (nl["Azv"] @ z) * (nl["Gy"] @ (nl["g0"] * potential))
+            Nu += dDu * (nl["Gx"] @ (nl["g0"] * potential))
+            Nv += dDv * (nl["Gy"] @ (nl["g0"] * potential))
+        # faces between wet cells (for wetting and drying)
+        if wetting_drying and advection:
+            wet = self._wet_depth(z, "z") >= critical_depth
+            wet_u = nl["Azu"] @ wet.astype(np.float64) == 1.0
+            wet_v = nl["Azv"] @ wet.astype(np.float64) == 1.0
+        else:
+            wet_u = wet_v = True
         # momentum advection in vector-invariant form
         if vector_invariant:
             # get advective tendencies of the transports at u and v nodes
@@ -1478,8 +1542,8 @@ class BaseModel:
                 finite_amplitude=finite_amplitude,
                 weights=weights,
             )
-            Nu += Nau
-            Nv += Nav
+            Nu += wet_u * Nau
+            Nv += wet_v * Nav
         # momentum advection in flux form: -div(U u)
         elif advection:
             # advecting transports at zeta nodes and cell corners
@@ -1499,8 +1563,8 @@ class BaseModel:
                 uc = self._upstream(uc, Vc, nl["Ccu+"] @ u, nl["Ccu-"] @ u, g)
                 vc = self._upstream(vc, Uc, nl["Ccv+"] @ v, nl["Ccv-"] @ v, g)
             # flux divergences of momentum (transports times velocities)
-            Nu -= nl["Gx"] @ (Uz * uz) + nl["Dcu"] @ (Vc * uc)
-            Nv -= nl["Gy"] @ (Vz * vz) + nl["Dcv"] @ (Uc * vc)
+            Nu -= wet_u * (nl["Gx"] @ (Uz * uz) + nl["Dcu"] @ (Vc * uc))
+            Nv -= wet_v * (nl["Gy"] @ (Vz * vz) + nl["Dcv"] @ (Uc * vc))
         # quadratic bottom drag: -c_d |U| U / D^2
         if drag:
             # speeds
