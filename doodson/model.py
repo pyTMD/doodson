@@ -69,6 +69,8 @@ UPDATE HISTORY:
         evaluate gravity at zeta nodes within the pressure gradients
         can prescribe self-attraction and loading (SAL) elevations
         add functions to rotate transports to zonal and meridional
+        change invariant to have xarray DataArrays for coordinates
+        add function to interpolate xarray Datasets to grid nodes
     Updated 10/2025: use refactored EarthDatum class in spatial module
     Updated 05/2024: make subscriptable and allow item assignment
     Written 02/2024
@@ -593,7 +595,23 @@ class CGrid:
         z = dict(x=self.x_z, y=self.y_z)
         u = dict(x=self.x_u, y=self.y_u)
         v = dict(x=self.x_v, y=self.y_v)
+        # return the zeta, u and v node coordinates
         return dict(z=z, u=u, v=v)
+
+    @property
+    def coords(self) -> dict:
+        """
+        Coordinates of the zeta, u and v nodes as DataArrays
+        """
+        coord = dict()
+        attrs = dict(units=self.axis_units)
+        for node, val in self._nodes.items():
+            coord[node] = dict(
+                x=xr.DataArray(val["x"], dims="x", attrs=attrs),
+                y=xr.DataArray(val["y"], dims="y", attrs=attrs),
+            )
+        # return the coordinates of the zeta, u and v nodes
+        return coord
 
     @reify
     def _metrics(self) -> dict:
@@ -1991,10 +2009,10 @@ class BaseModel:
         for key, var in self._invariant.items():
             i = offsets[key]
             group = groups[key]
-            ds[group] = xr.Dataset(coords=dict(x=var["x"], y=var["y"]))
+            ds[group] = xr.Dataset(coords=var["coords"])
             for c, state in states.items():
                 field = state[i * n : (i + 1) * n].reshape(self.shape)
-                field = np.where(var["mask"], field, np.nan + 1j * np.nan)
+                field = np.where(var["mask"], field, np.nan)
                 ds[group][c] = (("y", "x"), field)
                 ds[group][c].attrs["units"] = units[key]
             ds[group]["bathymetry"] = (("y", "x"), var["H"])
@@ -2085,9 +2103,9 @@ class BaseModel:
         """
         Model invariant parameters
         """
-        z = dict(**self.grid._nodes["z"], mask=self.grid.mask_z, H=self.H)
-        u = dict(**self.grid._nodes["u"], mask=self.grid.mask_u, H=self.Hu)
-        v = dict(**self.grid._nodes["v"], mask=self.grid.mask_v, H=self.Hv)
+        z = dict(coords=self.grid.coords["z"], mask=self.grid.mask_z, H=self.H)
+        u = dict(coords=self.grid.coords["u"], mask=self.grid.mask_u, H=self.Hu)
+        v = dict(coords=self.grid.coords["v"], mask=self.grid.mask_v, H=self.Hv)
         return dict(z=z, u=u, v=v)
 
     @reify
@@ -2238,3 +2256,57 @@ def _phase(da: xr.DataArray):
     ph = ph.where(ph >= 0, ph + 360.0, drop=False)
     ph.attrs["units"] = "degrees"
     return ph
+
+
+def _interpolate(
+    ds,
+    grid,
+    node: str = "z",
+    mask: np.ndarray | None = None,
+    **kwargs,
+):
+    """
+    Interpolate tide model variables to grid nodes
+
+    Parameters
+    ----------
+    ds: xarray.Dataset
+        Tide model dataset with constituent variables
+    grid: doodson.CGrid
+        Doodson grid object
+    node: str, default 'z'
+        Grid node type for interpolation ('z', 'u', or 'v')
+    mask: np.ndarray or None, default None
+        Boolean mask of valid grid nodes for interpolation
+    kwargs: dict
+        Additional keyword arguments for interpolation
+
+    Returns
+    -------
+    out: xarray.Dataset
+        Interpolated tide model dataset at specified grid nodes
+    """
+    coords = grid.coords[node]
+    xg, yg = np.meshgrid(coords["x"], coords["y"])
+    if mask is not None:
+        # verify mask is boolean to enable proper indexing
+        mask = np.asarray(mask, dtype=bool)
+        # reduce coordinates to valid grid node and convert to model crs
+        X, Y = ds.tmd.coords_as(xg[mask], yg[mask], crs=grid.crs, type="drift")
+        # interpolate model to valid grid nodes
+        tmp = ds.tmd.interp(X, Y, **kwargs)
+        # reshape to output grid and fill outside of the mask with NaN
+        out = xr.Dataset(coords=coords)
+        for var in tmp.data_vars:
+            field = np.full(grid.shape, np.nan, dtype=tmp[var].dtype)
+            field[mask] = tmp[var].values
+            out[var] = (("y", "x"), field)
+    else:
+        # convert coordinates to model crs
+        X, Y = ds.tmd.coords_as(xg, yg, crs=grid.crs, type="grid")
+        # interpolate model to grid nodes
+        out = ds.tmd.interp(X, Y, **kwargs)
+    # assign the grid coordinates and CRS to the output dataset
+    out = out.assign_coords(coords)
+    out.attrs["crs"] = grid.crs.to_wkt()
+    return out
