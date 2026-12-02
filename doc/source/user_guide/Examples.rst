@@ -14,6 +14,7 @@ Examples
 
    ../notebooks/Demo-Forward-Model
    ../notebooks/Demo-Rotated-Transports
+   ../notebooks/Demo-Wetting-Drying
 
 .. grid:: 1 2 4 4
 
@@ -28,3 +29,9 @@ Examples
       :img-top: ../_assets/demo_rotated_transports.png
       :link: ../notebooks/Demo-Rotated-Transports.html
       :link-alt: Converts model transports to eastward and northward components
+
+    .. grid-item-card:: Wetting and Drying
+      :text-align: center
+      :img-top: ../_assets/demo_wetting_drying.png
+      :link: ../notebooks/Demo-Wetting-Drying.html
+      :link-alt: Simulates moving shorelines in a parabolic canal

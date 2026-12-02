@@ -125,6 +125,10 @@ class ForwardModel(BaseModel):
         - ``'AB1'``: first-order Adams-Bashforth (forward Euler)
         - ``'AB2'``: second-order Adams-Bashforth
         - ``'AB3'``: third-order Adams-Bashforth
+    wetting_drying: bool, default False
+        allow cells to wet and dry (requires ``finite_amplitude``)
+    critical_depth: float, default 0.1
+        minimum total depth of wet cells for wetting and drying (m)
     **kwargs: dict
         keyword arguments for the ``BaseModel`` class
     """
@@ -140,6 +144,11 @@ class ForwardModel(BaseModel):
         self.advection_scheme = str(kwargs.pop("advection_scheme", "U3"))
         self.finite_amplitude = bool(kwargs.pop("finite_amplitude", False))
         self.integration_scheme = str(kwargs.pop("integration_scheme", "AB2"))
+        # wetting and drying of cells
+        self.wetting_drying = bool(kwargs.pop("wetting_drying", False))
+        self.critical_depth = float(kwargs.pop("critical_depth", 0.1))
+        # maximum number of iterations for blocking draining cells
+        self.max_drying_iterations = 10
         # set initial model
         super().__init__(grid, constituents, **kwargs)
         # create iterator and stop index
@@ -184,6 +193,13 @@ class ForwardModel(BaseModel):
             np.ravel(kwargs["V0"]),
             np.ravel(kwargs["z0"]),
         ].astype(np.float64)
+        # place the elevations of dry cells at the critical depth
+        if self.wetting_drying:
+            n = self.size
+            hz = self.grid.hz.flatten()
+            mask = self.grid.mask_z.flatten().astype(bool)
+            z0 = np.maximum(state[2 * n :], self.critical_depth - hz)
+            state[2 * n :] = np.where(mask, z0, state[2 * n :])
         # state vector at valid points
         self._s = state[self.imask]
         # angular frequencies of each constituent [rad/s]
@@ -280,6 +296,14 @@ class ForwardModel(BaseModel):
         # function for solving the sparse linear system
         self.solver = scipy.sparse.linalg.factorized(A.tocsc())
         self.rhs = B.tocsr()
+        # continuity equations for updating the elevations
+        # with blocked transports (wetting and drying)
+        if self.wetting_drying:
+            A = A.tocsr()
+            iz = np.flatnonzero(self.imask >= 2 * self.size)
+            self._iz = iz
+            self._Az = A[iz, :]
+            self._Adiag = A[iz, :][:, iz].diagonal()
 
     def _ramp(self, t: float) -> float:
         """Ramp function for the forcing"""
@@ -340,9 +364,13 @@ class ForwardModel(BaseModel):
         Hv = self.Hv.flatten()
         nl = self._nonlinear_operators
         # total depth at u and v nodes
-        if self.finite_amplitude:
-            z = state[2 * n :]
-            Hu, Hv = self._total_depth(z, "u"), self._total_depth(z, "v")
+        z = state[2 * n :]
+        if self.wetting_drying:
+            Hu = self._wet_depth(z, "u", floor=self.critical_depth)
+            Hv = self._wet_depth(z, "v", floor=self.critical_depth)
+        elif self.finite_amplitude:
+            Hu = self._total_depth(z, "u")
+            Hv = self._total_depth(z, "v")
         # transports at u and v nodes
         Vu = nl["Avu"] @ V
         Uv = nl["Auv"] @ U
@@ -358,6 +386,7 @@ class ForwardModel(BaseModel):
         nb = 1 + 2 * len(self.constituents)
         self._G = np.zeros((nb, nb))
         self._R = np.zeros((nb, len(self._s)))
+        self._wet = np.zeros(self.size)
         self.__count__ = 0
         # model times of the first and last accumulated states
         self._record = [None, None]
@@ -369,6 +398,10 @@ class ForwardModel(BaseModel):
         basis = np.r_[1.0, phase.real, phase.imag]
         self._G += np.outer(basis, basis)
         self._R += np.outer(basis, self._s)
+        if self.wetting_drying:
+            self._wet += np.logical_not(self._dry_cells(self.state))
+        else:
+            self._wet += self.grid.mask_z.flatten()
         self.__count__ += 1
         # set or update record attributes
         if self._record[0] is None:
@@ -416,14 +449,102 @@ class ForwardModel(BaseModel):
             b[self._iob_state] += (self.dt / 2.0) * self._gamma * ob
         elif self.has_ob:
             b[self._iob_state] = self.boundary(t1)
+        # dry cells and state at the start of the time step
+        if self.wetting_drying:
+            s0 = self._s.copy()
+            dry = self._dry_cells(self.state)
         # solve for the state at the next time step
         self._s = self.solver(b)
         # apply the quadratic bottom drag with a split-implicit step
         if self.bottom_drag.lower() == "implicit":
             self._s *= self._drag_damping()
+        # block transports leaving dry cells
+        if self.wetting_drying:
+            self._adjust_state(b, s0, dry)
         # add time step
         self.t = t1
         return self
+
+    def _dry_cells(self, state: np.ndarray) -> np.ndarray:
+        """Valid zeta nodes with total depths below the critical depth"""
+        n = self.size
+        D = self._wet_depth(state[2 * n :], "z")
+        mask_z = self.grid.mask_z.flatten().astype(bool)
+        return mask_z & (D < self.critical_depth)
+
+    def _blocked_faces(self, state: np.ndarray, dry: np.ndarray) -> tuple:
+        """
+        Faces with transports leaving dry cells
+        (U at the western face and V at the southern face of a cell)
+
+        Parameters
+        ----------
+        state: np.ndarray
+            complete state vector
+        dry: np.ndarray
+            dry cells
+        """
+        n = self.size
+        U, V = state[:n], state[n : 2 * n]
+        # dry neighbors to the west and south of each cell
+        dry_w = self.grid._west(dry.reshape(self.shape), False).flatten()
+        dry_s = self.grid._south(dry.reshape(self.shape), False).flatten()
+        bu = ((U > 0.0) & dry_w) | ((U < 0.0) & dry)
+        bv = ((V > 0.0) & dry_s) | ((V < 0.0) & dry)
+        return np.r_[bu, bv, np.zeros(n, dtype=bool)]
+
+    def _adjust_state(self, b: np.ndarray, s0: np.ndarray, dry: np.ndarray):
+        """
+        Adjusts the state vector by blocking transports leaving dry cells
+        and updating the wet cell elevations to conserve mass, adapted from
+        the approach of :cite:t:`Warner:2013kh`
+
+        Parameters
+        ----------
+        b: np.ndarray
+            right-hand side of the implicit system for the time step
+        s0: np.ndarray
+            state at valid nodes at the start of the time step
+        dry: np.ndarray
+            dry cells at the start of the time step
+        """
+        n = self.size
+        iz = self._iz
+        mask_z = self.grid.mask_z.flatten().astype(bool)
+        # state at the end of the time step (before blocking)
+        state1 = self.state
+        state0 = self._expand(s0)
+        for i in range(self.max_drying_iterations):
+            # block transports leaving dry cells at the new time step
+            b1 = self._blocked_faces(state1, dry)
+            state = np.where(b1, 0.0, state1)
+            # transports leaving dry cells at the previous time step
+            b0 = self._blocked_faces(state0, dry)
+            ds0 = np.where(b0, state0, 0.0)[self.imask]
+            s = state[self.imask]
+            # wet cells at previous time step
+            wet0 = np.logical_not(dry)
+            # update elevations with the blocked transports
+            offdiag = self._Az @ s - self._Adiag * s[iz]
+            s[iz] = (b[iz] + self._Az @ ds0 - offdiag) / self._Adiag
+            # update state vector
+            self._s = s
+            # cells drained below zero depth
+            D = self._wet_depth(self.state[2 * n :], "z", floor=-np.inf)
+            drained = mask_z & (D < 0.0) & wet0
+            # if no new cells are drained, exit the loop
+            if not np.any(drained):
+                break
+            # update the dry cells for the next iteration
+            dry = dry | drained
+        return self
+
+    @property
+    def wet_fraction(self) -> np.ndarray:
+        """Fraction of the accumulated states where cells were wet"""
+        if getattr(self, "__count__", 0) == 0:
+            raise ValueError("No model states have been accumulated")
+        return (self._wet / self.__count__).reshape(self.shape)
 
     def integrate(self):
         """
@@ -435,6 +556,11 @@ class ForwardModel(BaseModel):
             potential = self.potential_elevation(self.t)
         else:
             potential = None
+        # critical depth for wetting and drying
+        if self.wetting_drying:
+            critical_depth = self.critical_depth
+        else:
+            critical_depth = None
         # get non-linear terms for state
         N = self._nonlinear_terms(
             self.state,
@@ -443,6 +569,7 @@ class ForwardModel(BaseModel):
             advection=self.advection,
             drag=self.explicit_drag,
             advection_scheme=self.advection_scheme,
+            critical_depth=critical_depth,
         )[self.imask]
         # integrate using Adams-Bashforth
         if self.integration_scheme.upper() == "AB1" or self._N[1] is None:
@@ -493,6 +620,9 @@ class ForwardModel(BaseModel):
             attributes["advection_scheme"] = str(self.advection_scheme.upper())
         attributes["finite_amplitude"] = str(self.finite_amplitude)
         attributes["integration_scheme"] = str(self.integration_scheme.upper())
+        attributes["wetting_drying"] = str(self.wetting_drying)
+        if self.wetting_drying:
+            attributes["critical_depth"] = float(self.critical_depth)
         # model time zero in Modified Julian Days
         if getattr(self, "epoch", None) is not None:
             attributes["epoch"] = float(self.epoch)
@@ -554,6 +684,13 @@ class ForwardModel(BaseModel):
             if integration_scheme not in self._integration_schemes:
                 msg = f"Unknown integration scheme {integration_scheme}"
                 raise ValueError(msg)
+        # check wetting and drying
+        if self.wetting_drying and not self.finite_amplitude:
+            msg = "Wetting and drying requires finite amplitude terms"
+            raise ValueError(msg)
+        if self.wetting_drying and self.critical_depth <= 0.0:
+            msg = "Critical depth must be positive for wetting and drying"
+            raise ValueError(msg)
         # check advection scheme
         if self.advection:
             assert isinstance(self.advection_scheme, str)
