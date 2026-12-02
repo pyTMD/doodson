@@ -36,6 +36,17 @@ Richard Ray and Remko Scharroo.
 An updated and more versatile version of the NASA GSFC tidal prediction software (PERTH5) was developed by Richard Ray.
 The pyFES prediction software was funded and supported by CNES and the FES model is distributed by AVISO.
 
+Acknowledgements
+================
+
+Much of this software stems from the works of Laurie Padman and Fran\ |ccedil|\ ois Primeau, both of whom we lost in 2026.
+Laurie made immeasurable contributions towards our understanding of Antarctic tides and ice-ocean interactions.
+He was a generous mentor, collaborator and friend.
+Fran\ |ccedil|\ ois developed the implicit shallow-water modeling approach at the heart of this package.
+I have spent years learning from Fran\ |ccedil|\ ois, from my time as a grad student at UC Irvine to today.
+They were both brilliant, and I am grateful to have known them and learned from them.
+Both are deeply missed.
+
 Disclaimer
 ==========
 
@@ -46,3 +57,5 @@ It is not sponsored or maintained by the Universities Space Research Association
 .. warning::
     Outputs from this software should be used for scientific or technical purposes only.
     This software should not be used for coastal navigation or *any application that may risk life or property*.
+
+.. |ccedil|    unicode:: U+00E7 .. LATIN SMALL LETTER C WITH CEDILLA
