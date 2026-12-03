@@ -26,25 +26,19 @@ This software is also dependent on other commonly used Python packages:
 Credits
 =======
 
-The Tidal Model Driver (TMD) Matlab Toolbox was developed by Laurie Padman, Lana Erofeeva and Susan Howard.
-An updated version of the TMD Matlab Toolbox (TMD3) was developed by Chad Greene.
-The OSU Tidal Inversion Software (OTIS) and OSU Tidal Prediction Software (OTPS) were developed by
-Lana Erofeeva and Gary Egbert (`copyright OSU <http://volkov.oce.orst.edu/tides/COPYRIGHT.pdf>`_,
-licensed for non-commercial use).
-The NASA Goddard Space Flight Center (GSFC) PREdict Tidal Heights (PERTH3) software was developed by
-Richard Ray and Remko Scharroo.
-An updated and more versatile version of the NASA GSFC tidal prediction software (PERTH5) was developed by Richard Ray.
-The pyFES prediction software was funded and supported by CNES and the FES model is distributed by AVISO.
+The OSU Tidal Inversion Software (`OTIS <https://www.tpxo.net/otis>`_) was developed by Lana Erofeeva and Gary Egbert (`copyright OSU <https://www.tpxo.net/tpxo-products-and-registration>`_).
+The Goddard Ocean Tide models (GOT) are developed by Richard Ray at NASA Goddard Space Flight Center (GSFC).
+The Finite-Element Solution (FES) model is distributed by `AVISO <https://www.aviso.altimetry.fr/en/data/products/auxiliary-products/global-tide-fes.html>`_ with funding and support coming from CNES.
 
 Acknowledgements
 ================
 
-Much of this software stems from the works of Laurie Padman and Fran\ |ccedil|\ ois Primeau, both of whom we lost in 2026.
+This software stems from the works of Laurie Padman and Fran\ |ccedil|\ ois Primeau, both of whom we lost in 2026.
 Laurie made immeasurable contributions towards our understanding of Antarctic tides and ice-ocean interactions.
 He was a generous mentor, collaborator and friend.
-Fran\ |ccedil|\ ois developed the implicit shallow-water modeling approach at the heart of this package.
-I have spent years learning from Fran\ |ccedil|\ ois, from my time as a grad student at UC Irvine to today.
-They were both brilliant, and I am grateful to have known them and learned from them.
+Fran\ |ccedil|\ ois developed the sparse shallow-water modeling approach at the heart of this package.
+I have spent *years* learning from Fran\ |ccedil|\ ois, from my time as a grad student at UC Irvine to today.
+They were both *absolutely* brilliant, and I am grateful to have known them and learned from them.
 Both are deeply missed.
 
 Disclaimer
