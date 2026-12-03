@@ -29,6 +29,12 @@ The information is organized into separate sections, which can be read in any or
 
       :material-outlined:`tsunami;5em`
 
+    .. grid-item-card::  Assumptions & Limitations
+      :text-align: center
+      :link: ./Limitations.html
+
+      :material-outlined:`report;5em`
+
     .. grid-item-card::  Glossary
       :text-align: center
       :link: ./Glossary.html
@@ -47,4 +53,5 @@ The information is organized into separate sections, which can be read in any or
     ./Finite-Differences.rst
     ./Numerical-Methods.rst
     ./Overtides.rst
+    ./Limitations.rst
     ./Glossary.rst

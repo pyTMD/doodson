@@ -57,6 +57,9 @@ Glossary
     Constituent
         see :term:`Harmonic Constituents`
 
+    Courant Number
+        non-dimensional ratio of the distance a signal travels in one time step to the grid spacing (:math:`C = u\,\Delta t/\Delta x`), which limits the time step of explicit numerical schemes
+
     Declination
         angular distance of an astronomical body north or south of the celestial equator, with north being positive and south negative
 

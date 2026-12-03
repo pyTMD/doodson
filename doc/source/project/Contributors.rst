@@ -6,4 +6,4 @@ Contributors
 ============
 
 .. include:: ../../../CONTRIBUTORS.md
-    :parser: commonmark
+    :parser: myst_parser.sphinx_
