@@ -127,6 +127,10 @@ class ForwardModel(BaseModel):
         - ``'AB3'``: third-order Adams-Bashforth
     wetting_drying: bool, default False
         allow cells to wet and dry (requires ``finite_amplitude``)
+
+        .. warning::
+            Wetting and drying is experimental and has only been verified
+            in idealized basins (see :ref:`limitations-time-stepping`)
     critical_depth: float, default 0.1
         minimum total depth of wet cells for wetting and drying (m)
     **kwargs: dict

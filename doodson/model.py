@@ -731,6 +731,11 @@ class BaseModel:
 
         - ``'clamped'``: prescribed elevations
         - ``'radiative'``: radiation condition with external elevations
+
+        .. warning::
+            Radiative boundaries are experimental. The external transports
+            are taken as zero, which can lead to large errors where they
+            are significant (see :ref:`limitations-boundaries`)
     dt: float, default 30.0
         time step in seconds
     """
@@ -1826,6 +1831,8 @@ class BaseModel:
         Calculate frequency-domain solutions of the linearized shallow
         water equations for tidal constituents
 
+        Bottom drag is only included with ``bottom_drag="linear"``
+
         Parameters
         ----------
         c: str, list or None, default None
@@ -2005,6 +2012,9 @@ class BaseModel:
 
             Currents are calculated from the rotated transports divided
             by the model water depth on zeta-nodes
+
+            The still water depth is used, so the variation of the water
+            column thickness with the tide is not included
 
         Returns
         -------

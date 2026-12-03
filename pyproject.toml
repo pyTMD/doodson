@@ -73,6 +73,13 @@ dev = [
     "pytest-cov",
     "pytest-xdist",
 ]
+jlab = [
+    "cmocean",
+    "ipympl",
+    "jupyterlab",
+    "matplotlib",
+    "notebook",
+]
 umfpack = [
     "scikit-umfpack",
 ]
@@ -154,12 +161,14 @@ doodson = { path = ".", editable = true }
 [tool.pixi.environments]
 default = { solve-group = "default" }
 dev = { features = ["dev"], solve-group = "default" }
-doc = { features = ["dev", "doc"], solve-group = "default" }
+jlab = { features = ["jlab"], solve-group = "default" }
 umfpack = { features = ["solver-umfpack"], solve-group = "umfpack" }
+doc = { features = ["jlab", "dev", "doc"], solve-group = "default" }
 
-[tool.pixi.tasks.start]
+[tool.pixi.feature.jlab.tasks.start]
 cmd = "jupyter lab"
 cwd = "doc/source/notebooks"
+default-environment = "jlab"
 description = "Start JupyterLab in the notebooks directory"
 
 [tool.pixi.tasks.export-env]
@@ -232,6 +241,13 @@ scipy = ">=1.12"
 timescale = ">=0.1.1"
 xarray = ">=2024.10"
 
+[tool.pixi.feature.jlab.dependencies]
+cmocean = "*"
+ipympl = "*"
+jupyterlab = "*"
+matplotlib-base = "*"
+notebook = "*"
+
 [tool.pixi.feature.dev.dependencies]
 flake8 = "*"
 gh = "*"
@@ -240,10 +256,8 @@ pytest-cov = "*"
 pytest-xdist = "*"
 
 [tool.pixi.feature.doc.dependencies]
-cmocean = "*"
 docutils = ">=0.17"
 graphviz = "*"
-ipympl = "*"
 myst-nb = "*"
 numpydoc = "*"
 sphinx-autobuild = "*"

@@ -4,9 +4,20 @@ Python-based tidal simulation software
 
 `doodson` (a Differential Operator Ocean Dynamics SimulatiON software) is named in honor of British oceanographer Arthur Thomas Doodson, who advanced the use of harmonic analysis for tidal prediction
 
+This software is *experimental* and in development.
+It is created with the intent to estimate ocean tide constituents via hydrodynamic simulation.
+
 ## About
 
 <table>
+  <tr>
+    <td><b>Tests:</b></td>
+    <td>
+        <a href="https://doodson.readthedocs.io/en/latest/?badge=latest" alt="Documentation Status"><img src="https://readthedocs.org/projects/doodson/badge/?version=latest"></a>
+        <a href="https://github.com/pyTMD/doodson/actions/workflows/python-request.yml" alt="Build"><img src="https://github.com/pyTMD/doodson/actions/workflows/python-request.yml/badge.svg"></a>
+        <a href="https://github.com/pyTMD/doodson/actions/workflows/ruff-format.yml" alt="Ruff"><img src="https://github.com/pyTMD/doodson/actions/workflows/ruff-format.yml/badge.svg"></a>
+    </td>
+  </tr>
   <tr>
     <td><b>License:</b></td>
     <td>
@@ -15,7 +26,7 @@ Python-based tidal simulation software
   </tr>
 </table>
 
-For more information on our companion software: see the documentation at [pytmd.readthedocs.io](https://pytmd.readthedocs.io/)
+For more information: see the documentation at [doodson.readthedocs.io](https://doodson.readthedocs.io/) or our companion software documentation at [pytmd.readthedocs.io](https://pytmd.readthedocs.io/)
 
 ## Installation
 
@@ -42,13 +53,13 @@ git clone https://github.com/pyTMD/doodson.git
 cd doodson
 ```
 
-4. Install dependencies and start a shell:
+4. Install dependencies and start JupyterLab:
 
 ```bash
-pixi run shell
+pixi run start
 ```
 
-This will automatically create the environment and install all dependencies.
+This will automatically create the environment, install all dependencies, and launch JupyterLab in the [notebooks](https://github.com/pyTMD/doodson/tree/main/doc/source/notebooks) directory.
 
 ## Dependencies
 
@@ -76,12 +87,9 @@ It should not be used for coastal navigation or any application that may risk li
 
 ## Credits
 
-The Tidal Model Driver ([TMD](https://github.com/EarthAndSpaceResearch/TMD_Matlab_Toolbox_v2.5)) Matlab Toolbox was developed by Laurie Padman, Lana Erofeeva and Susan Howard.
-An updated version of the TMD Matlab Toolbox ([TMD3](https://github.com/chadagreene/Tide-Model-Driver)) was developed by Chad Greene.
-The OSU Tidal Inversion Software (OTIS) and OSU Tidal Prediction Software ([OTPS](https://www.tpxo.net/otps)) were developed by Lana Erofeeva and Gary Egbert ([copyright OSU](https://www.tpxo.net/tpxo-products-and-registration), licensed for non-commercial use).
-The NASA Goddard Space Flight Center (GSFC) PREdict Tidal Heights (PERTH3) software was developed by Richard Ray and Remko Scharroo.
-An updated and more versatile version of the NASA GSFC tidal prediction software ([PERTH5](https://codeberg.org/rray/perth5)) was developed by Richard Ray.
-The [pyFES](https://github.com/CNES/aviso-fes) prediction software was funded and supported by CNES and the FES model is distributed by [AVISO](https://www.aviso.altimetry.fr/en/data/products/auxiliary-products/global-tide-fes.html).
+The OSU Tidal Inversion Software ([OTIS](https://www.tpxo.net/otis)) was developed by Lana Erofeeva and Gary Egbert ([copyright OSU](https://www.tpxo.net/tpxo-products-and-registration)).
+The Goddard Ocean Tide models (GOT) are developed by Richard Ray at NASA Goddard Space Flight Center (GSFC).
+The Finite-Element Solution (FES) model is distributed by [AVISO](https://www.aviso.altimetry.fr/en/data/products/auxiliary-products/global-tide-fes.html) with funding and support coming from CNES.
 
 ## References
 
