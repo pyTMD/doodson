@@ -1816,7 +1816,12 @@ class BaseModel:
             b[self._iob_state] = ob
         return b
 
-    def solve(self, c: str | list | None = None, ob: dict | None = None):
+    def solve(
+        self,
+        c: str | list | None = None,
+        ob: dict | None = None,
+        currents: bool = False,
+    ):
         """
         Calculate frequency-domain solutions of the linearized shallow
         water equations for tidal constituents
@@ -1829,6 +1834,9 @@ class BaseModel:
             Default is all model constituents
         ob: dict or None, default None
             complex elevations at open boundary nodes for each constituent
+        currents: bool, default False
+            Add groups of eastward (``u``) and northward (``v``) currents
+            at zeta nodes
 
         Returns
         -------
@@ -1844,7 +1852,7 @@ class BaseModel:
         states = {}
         for con in c:
             states[con] = self._solve_state(con, ob.get(con), L=L)
-        return self.to_datatree(states)
+        return self.to_datatree(states, currents=currents)
 
     def _solve_state(self, c: str, ob: np.ndarray | None = None, L=None):
         """
@@ -1983,7 +1991,7 @@ class BaseModel:
         state[self.imask] = s
         return state
 
-    def to_datatree(self, states: dict) -> xr.DataTree:
+    def to_datatree(self, states: dict, currents: bool = False) -> xr.DataTree:
         """
         Convert complex state vectors into an xarray DataTree
 
@@ -1991,35 +1999,71 @@ class BaseModel:
         ----------
         states: dict
             complex state vectors on the full grid for each constituent
+        currents: bool, default False
+            Append eastward (``u``) and northward (``v``) currents
+            to the output DataTree
+
+            Currents are calculated from the rotated transports divided
+            by the model water depth on zeta-nodes
 
         Returns
         -------
         dtree: xr.DataTree
-            complex elevations and transports for each constituent
+            complex elevations and transports (and optionally currents)
+            for each constituent
         """
         n = self.size
         crs = self.grid.crs.to_wkt()
         # output groups (elevations and transports) and units
         # uppercase for transports and lowercase for currents
         groups = dict(z="z", u="U", v="V")
-        units = dict(z="m", u="m**2/s", v="m**2/s")
+        units = dict(z="m", u="m/s", v="m/s", U="m**2/s", V="m**2/s")
         # offsets of each variable in the complete state vector
         offsets = dict(u=0, v=1, z=2)
         ds = {}
+        # for each node type in the model (stored in invariant)
         for key, var in self._invariant.items():
             i = offsets[key]
             group = groups[key]
             ds[group] = xr.Dataset(coords=var["coords"])
-            for c, state in states.items():
-                field = state[i * n : (i + 1) * n].reshape(self.shape)
-                field = np.where(var["mask"], field, np.nan)
-                ds[group][c] = (("y", "x"), field)
-                ds[group][c].attrs["units"] = units[key]
+            # add bathymetry and mask to group
             ds[group]["bathymetry"] = (("y", "x"), var["H"])
             ds[group]["bathymetry"].attrs["units"] = "m"
             ds[group]["mask"] = (("y", "x"), var["mask"].astype(np.int8))
             ds[group].attrs["crs"] = crs
             ds[group].attrs["group"] = group
+            # add complex state vectors for each constituent to group
+            for c, state in states.items():
+                field = state[i * n : (i + 1) * n].reshape(self.shape)
+                field = np.where(var["mask"], field, np.nan)
+                ds[group][c] = (("y", "x"), field)
+                ds[group][c].attrs["units"] = units[group]
+        # eastward and northward currents at zeta nodes
+        if currents:
+            # model water depth at valid (wet) zeta nodes
+            wet = self.grid.mask_z.astype(bool)
+            H = np.where(wet, self.H, np.nan)
+            var = self._invariant["z"]
+            # create groups for eastward and northward currents
+            for group in ("u", "v"):
+                ds[group] = xr.Dataset(coords=var["coords"])
+                # add bathymetry and mask to the currents groups
+                ds[group]["bathymetry"] = (("y", "x"), var["H"])
+                ds[group]["bathymetry"].attrs["units"] = "m"
+                ds[group]["mask"] = (("y", "x"), var["mask"].astype(np.int8))
+                ds[group].attrs["crs"] = crs
+                ds[group].attrs["group"] = group
+            # calculate the eastward and northward currents at zeta nodes
+            for c, state in states.items():
+                # transports on the full grid (zero at closed faces)
+                U = state[0:n].reshape(self.shape)
+                V = state[n : 2 * n].reshape(self.shape)
+                Ueast, Vnorth = self.rotated(U, V)
+                # add complex state vectors for constituent to each group
+                ds["u"][c] = (("y", "x"), Ueast / H)
+                ds["v"][c] = (("y", "x"), Vnorth / H)
+                ds["u"][c].attrs["units"] = units["u"]
+                ds["v"][c].attrs["units"] = units["v"]
         # model configuration for reproducibility
         ds["/"] = xr.Dataset(attrs=self.attrs)
         return xr.DataTree.from_dict(ds)
