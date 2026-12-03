@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """
 writer.py
-Written by Tyler Sutterley (11/2026)
+Written by Tyler Sutterley (12/2026)
 xarray extensions for writing tidal outputs
 
 PYTHON DEPENDENCIES:
@@ -15,10 +15,13 @@ PYTHON DEPENDENCIES:
         https://docs.xarray.dev/en/stable/
 
 UPDATE HISTORY:
+    Updated 12/2026: added option to write zonal and meridional currents
+        get default attributes for main variables from attributes.json
     Written 11/2026
 """
 
 import datetime
+import json
 import pathlib
 import warnings
 import numpy as np
@@ -35,6 +38,8 @@ class DataTree:
     """
     Accessor for extending an ``xarray.DataTree`` for writing tidal outputs
     """
+
+    _groups = ("z", "u", "v", "U", "V")
 
     def __init__(self, dtree):
         self._dtree = dtree
@@ -56,11 +61,24 @@ class DataTree:
             Groups of the ``DataTree`` to write
 
             - ``'z'``: tidal elevations
+            - ``'u'``: zonal tidal currents
+            - ``'v'``: meridional tidal currents
             - ``'U'``: tidal transports along the x-axis
             - ``'V'``: tidal transports along the y-axis
+
+            Currents are only in the ``DataTree`` if requested
+            with ``currents=True``
         kwargs: dict
             Additional keyword arguments for ``Dataset.write.to_netcdf``
         """
+        # check that requested group names are known
+        unknown = set(groups) - set(self._groups)
+        if unknown:
+            raise ValueError(f"Unknown tidal groups {sorted(unknown)}")
+        # check that requested groups are in the DataTree
+        missing = set(groups) - set(self._dtree.children)
+        if missing:
+            raise ValueError(f"Groups {sorted(missing)} not in DataTree")
         for key in self._dtree.children:
             # only write groups of interest
             if key not in groups:
@@ -200,10 +218,26 @@ def _attributes(crs: pyproj.CRS, grid_mapping_name: str | None) -> dict:
     grid_mapping_name: str or None, default None
         Variable name for coordinate reference system
     """
+    from doodson.utilities import get_data_path
     from doodson.version import full_version, project_name
 
-    # output attributes
-    attributes = dict()
+    # grid mapping name
+    crs_to_cf = crs.to_cf()
+    if grid_mapping_name is None:
+        grid_mapping_name = crs_to_cf.get("grid_mapping_name", "crs")
+
+    # get output attributes
+    attributes_file = get_data_path(["data", "attributes.json"])
+    # u and v are currents along the eastward and northward directions
+    # and are centered and rotated to be on the zeta-grid
+    # U and V are transports along the projected x- and y-axes
+    with attributes_file.open(mode="r", encoding="utf8") as f:
+        attributes = json.load(f)
+    # add grid mapping name to all variables
+    for val in attributes.values():
+        for attrs in val.values():
+            attrs["grid_mapping"] = grid_mapping_name
+
     # provenance attributes
     attributes["ROOT"] = dict(
         software_reference=project_name,
@@ -211,10 +245,6 @@ def _attributes(crs: pyproj.CRS, grid_mapping_name: str | None) -> dict:
         Conventions="CF-1.11",
         crs=crs.to_wkt(),
     )
-    # grid mapping name
-    crs_to_cf = crs.to_cf()
-    if grid_mapping_name is None:
-        grid_mapping_name = crs_to_cf.get("grid_mapping_name", "crs")
     # coordinate reference system attributes
     cs_to_cf = crs.cs_to_cf()
     attributes[grid_mapping_name] = dict(crs_to_cf)
@@ -244,95 +274,5 @@ def _attributes(crs: pyproj.CRS, grid_mapping_name: str | None) -> dict:
         attributes[axis] = dict(grid_mapping=grid_mapping_name)
         for att_name, att_val in cf.items():
             attributes[axis][att_name] = att_val
-    # bathymetry
-    attributes["bathymetry"] = dict(
-        z=dict(
-            standard_name="ocean_depth",
-            long_name="ocean depth",
-            units="m",
-            grid_mapping=grid_mapping_name,
-        ),
-        U=dict(
-            standard_name="ocean_depth",
-            long_name="ocean depth at u-locations",
-            units="m",
-            grid_mapping=grid_mapping_name,
-        ),
-        V=dict(
-            standard_name="ocean_depth",
-            long_name="ocean depth at v-locations",
-            units="m",
-            grid_mapping=grid_mapping_name,
-        ),
-    )
-    # land-sea mask
-    attributes["mask"] = dict(
-        z=dict(
-            standard_name="sea_binary_mask",
-            long_name="land-sea mask",
-            units="1",
-            grid_mapping=grid_mapping_name,
-        ),
-        U=dict(
-            standard_name="sea_binary_mask",
-            long_name="land-sea mask at u-locations",
-            units="1",
-            grid_mapping=grid_mapping_name,
-        ),
-        V=dict(
-            standard_name="sea_binary_mask",
-            long_name="land-sea mask at v-locations",
-            units="1",
-            grid_mapping=grid_mapping_name,
-        ),
-    )
-    # U and V are transports along the projected x- and y-axes
-    # (not eastward and northward components)
-    # constituent amplitudes
-    attributes["amplitude"] = dict(z={}, U={}, V={})
-    attributes["amplitude"]["z"] = dict(
-        units="m",
-        long_name="Tide height amplitude",
-        standard_name="tide_height",
-        description="tide height on zeta-grid",
-        grid_mapping=grid_mapping_name,
-    )
-    attributes["amplitude"]["U"] = dict(
-        units="m**2/s",
-        long_name="Tidal transport amplitude",
-        standard_name="x_tidal_transport",
-        description="tidal transport along the x-axis on u-grid",
-        grid_mapping=grid_mapping_name,
-    )
-    attributes["amplitude"]["V"] = dict(
-        units="m**2/s",
-        long_name="Tidal transport amplitude",
-        standard_name="y_tidal_transport",
-        description="tidal transport along the y-axis on v-grid",
-        grid_mapping=grid_mapping_name,
-    )
-    # constituent phases
-    attributes["phase"] = dict(z={}, U={}, V={})
-    attributes["phase"]["z"] = dict(
-        units="degrees",
-        long_name="Greenwich tide phase lag",
-        standard_name="tide_height_phase",
-        description="tide height phase lag on zeta-grid",
-        grid_mapping=grid_mapping_name,
-    )
-    attributes["phase"]["U"] = dict(
-        units="degrees",
-        long_name="Greenwich tide phase lag",
-        standard_name="x_tidal_transport_phase",
-        description="phase lag of tidal transport along the x-axis on u-grid",
-        grid_mapping=grid_mapping_name,
-    )
-    attributes["phase"]["V"] = dict(
-        units="degrees",
-        long_name="Greenwich tide phase lag",
-        standard_name="y_tidal_transport_phase",
-        description="phase lag of tidal transport along the y-axis on v-grid",
-        grid_mapping=grid_mapping_name,
-    )
     # return attributes
     return attributes

@@ -408,10 +408,16 @@ class ForwardModel(BaseModel):
             self._record[0] = float(self.t)
         self._record[1] = float(self.t)
 
-    def analyze(self) -> xr.DataTree:
+    def analyze(self, currents: bool = False) -> xr.DataTree:
         """
         Calculate the harmonic constants for each constituent from
         the accumulated model states
+
+        Parameters
+        ----------
+        currents: bool, default False
+            Append eastward (``u``) and northward (``v``) currents
+            to the output DataTree
 
         Returns
         -------
@@ -429,7 +435,7 @@ class ForwardModel(BaseModel):
             # s = a cos(wt) + b sin(wt) = Re[(a - ib) exp(iwt)]
             hc = coeffs[1 + j, :] - 1j * coeffs[1 + nc + j, :]
             states[c] = self._expand(hc)
-        return self.to_datatree(states)
+        return self.to_datatree(states, currents=currents)
 
     def step(self):
         """Calculate the fields at the next time step"""

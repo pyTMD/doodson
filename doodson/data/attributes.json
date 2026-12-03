@@ -1,0 +1,118 @@
+{
+    "bathymetry": {
+        "z": {
+            "standard_name": "ocean_depth",
+            "long_name": "ocean depth",
+            "units": "m"
+        },
+        "u": {
+            "standard_name": "ocean_depth",
+            "long_name": "ocean depth at zeta-locations",
+            "units": "m"
+        },
+        "v": {
+            "standard_name": "ocean_depth",
+            "long_name": "ocean depth at zeta-locations",
+            "units": "m"
+        },
+        "U": {
+            "standard_name": "ocean_depth",
+            "long_name": "ocean depth at u-locations",
+            "units": "m"
+        },
+        "V": {
+            "standard_name": "ocean_depth",
+            "long_name": "ocean depth at v-locations",
+            "units": "m"
+        }
+    },
+    "mask": {
+        "z": {
+            "standard_name": "sea_binary_mask",
+            "long_name": "land-sea mask",
+            "units": "1"
+        },
+        "u": {
+            "standard_name": "sea_binary_mask",
+            "long_name": "land-sea mask at zeta-locations",
+            "units": "1"
+        },
+        "v": {
+            "standard_name": "sea_binary_mask",
+            "long_name": "land-sea mask at zeta-locations",
+            "units": "1"
+        },
+        "U": {
+            "standard_name": "sea_binary_mask",
+            "long_name": "land-sea mask at u-locations",
+            "units": "1"
+        },
+        "V": {
+            "standard_name": "sea_binary_mask",
+            "long_name": "land-sea mask at v-locations",
+            "units": "1"
+        }
+    },
+    "amplitude": {
+        "z": {
+            "units": "m",
+            "long_name": "Tide height amplitude",
+            "standard_name": "tide_height",
+            "description": "tide height on zeta-grid"
+        },
+        "u": {
+            "units": "m/s",
+            "long_name": "Eastward tidal current amplitude",
+            "standard_name": "eastward_sea_water_velocity",
+            "description": "zonal tidal currents on zeta-grid"
+        },
+        "v": {
+            "units": "m/s",
+            "long_name": "Northward tidal current amplitude",
+            "standard_name": "northward_sea_water_velocity",
+            "description": "meridional tidal currents on zeta-grid"
+        },
+        "U": {
+            "units": "m**2/s",
+            "long_name": "Tidal transport amplitude",
+            "standard_name": "x_tidal_transport",
+            "description": "tidal transport along the x-axis on u-grid"
+        },
+        "V": {
+            "units": "m**2/s",
+            "long_name": "Tidal transport amplitude",
+            "standard_name": "y_tidal_transport",
+            "description": "tidal transport along the y-axis on v-grid"
+        }
+    },
+    "phase": {
+        "z": {
+            "units": "degrees",
+            "long_name": "Greenwich tide phase lag",
+            "standard_name": "tide_height_phase",
+            "description": "tide height phase lag on zeta-grid"
+        },
+        "u": {
+            "units": "degrees",
+            "long_name": "Eastward tidal current Greenwich phase lag",
+            "description": "phase lag of zonal tidal currents on zeta-grid"
+        },
+        "v": {
+            "units": "degrees",
+            "long_name": "Northward tidal current Greenwich phase lag",
+            "description": "phase lag of meridional tidal currents on zeta-grid"
+        },
+        "U": {
+            "units": "degrees",
+            "long_name": "Greenwich tide phase lag",
+            "standard_name": "x_tidal_transport_phase",
+            "description": "phase lag of tidal transport along the x-axis on u-grid"
+        },
+        "V": {
+            "units": "degrees",
+            "long_name": "Greenwich tide phase lag",
+            "standard_name": "y_tidal_transport_phase",
+            "description": "phase lag of tidal transport along the y-axis on v-grid"
+        }
+    }
+}
