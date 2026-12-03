@@ -81,6 +81,11 @@ extensions = [
 
 # heading anchors for markdown links
 myst_heading_anchors = 3
+# parse $...$ and $$...$$ math in markdown and notebooks
+myst_enable_extensions = [
+    "amsmath",
+    "dollarmath",
+]
 # use myst for notebooks
 source_suffix = {
     ".rst": "restructuredtext",
