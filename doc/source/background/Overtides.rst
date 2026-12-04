@@ -7,7 +7,7 @@ Overtides & Compound Tides
 Overtides and :term:`compound tides <Compound Tide>` are :term:`shallow-water tides <Shallow-water Tide>` that are not forced directly by the astronomical tide generating potential.
 They are generated within the ocean by the :ref:`nonlinear terms <nonlinear-terms>` of the shallow water equations, which transfer energy from the astronomically forced (parent) constituents to new frequencies :cite:p:`LeProvost:1985ch,Pugh:2014di`.
 Overtides are harmonics of a single parent constituent (e.g. M4, M6 and M8 from M2), and compound tides are combinations of two or more parent constituents (e.g. MS4 from M2 and S2, and MK3 from M2 and K1).
-The nonlinear terms scale with the ratio of the tidal amplitude to the water depth and with the strength of the currents, and so overtides are typically small in the deep ocean but can be large in shallow seas, estuaries and beneath ice shelves.
+The nonlinear terms scale with the ratio of the tidal amplitude to the water depth and with the strength of the currents, and so overtides are typically small in the deep ocean but can be large in shallow seas and estuaries.
 
 .. _overtide-generation:
 

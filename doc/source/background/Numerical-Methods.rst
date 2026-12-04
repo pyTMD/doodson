@@ -122,7 +122,7 @@ For volume transports, :math:`\mathbf{U} = (U, V)`, the drag term in the momentu
 
 where :math:`c_d` is a non-dimensional drag coefficient :cite:p:`Bowden:1952jm`, and :math:`D` is the water column thickness.
 :math:`D` is the resting depth :math:`H`, or the :ref:`total depth <eq:2.13>` when the finite amplitude terms are included.
-The coefficient can be a constant or can vary spatially, such as to increase the friction beneath ice shelves.
+The coefficient can be a constant or can vary spatially, such as to increase the friction beneath ice shelves :cite:p:`MacAyeal:1984gw,Smithson:1996cs`.
 
 .. _linear-drag:
 

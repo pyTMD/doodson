@@ -49,7 +49,7 @@ Ice Shelves
 Ice shelves are represented only through the bathymetry, as the thickness of the water column beneath the ice, and through any change in the drag coefficients supplied by the user.
 The ice is assumed to float freely (hydrostatically), so the water column thickness varies with the tide (:math:`D = H + \zeta`) in the same way as in open water.
 Near grounding lines, where the ice is not in hydrostatic equilibrium and flexes with the tide, this assumption does not hold.
-There is no separate drag at the ice base unless it is included in the drag coefficients.
+There is no separate drag at the ice base unless it is included in the drag coefficients :cite:p:`MacAyeal:1983vq`.
 Errors in the water column thickness beneath ice shelves, which is poorly known in many regions, can dominate the errors of the modeled tides.
 
 .. _limitations-boundaries:
