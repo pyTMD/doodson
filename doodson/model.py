@@ -696,8 +696,9 @@ class BaseModel:
         method for applying the bottom drag term
 
         - ``'linear'``: linear drag
-        - ``'implicit'``: quadratic bottom drag (split-implicit step)
-        - ``'explicit'``: quadratic bottom drag (explicit right-hand side term)
+
+        Quadratic bottom drag is only available when time stepping
+        with :py:class:`doodson.ForwardModel`
     c_drag: float or np.ndarray, default 0.003
         non-dimensional quadratic bottom drag coefficient
         :cite:p:`Bowden:1952jm`
@@ -741,10 +742,10 @@ class BaseModel:
     """
 
     _boundary_schemes = ("clamped", "radiative")
-    _bottom_drag_schemes = ("linear", "implicit", "explicit")
+    _bottom_drag_schemes = ("linear",)
     _coriolis_schemes = ("f-plane", "beta-plane", "full")
-    _integration_schemes = ("AB1", "AB2", "AB3")
-    _advection_schemes = ("C2", "U3", "VI", "AH")
+    _integration_schemes = ()
+    _advection_schemes = ()
 
     def __init__(self, grid: CGrid, constituents: list = [], **kwargs):
         # set initial attributes
@@ -1831,7 +1832,8 @@ class BaseModel:
         Calculate frequency-domain solutions of the linearized shallow
         water equations for tidal constituents
 
-        Bottom drag is only included with ``bottom_drag="linear"``
+        The solutions use linear bottom drag, with coefficients from
+        ``kappa`` or linearized from ``c_drag`` with ``u_rms``
 
         Parameters
         ----------

@@ -137,6 +137,12 @@ class ForwardModel(BaseModel):
         keyword arguments for the ``BaseModel`` class
     """
 
+    _boundary_schemes = ("clamped", "radiative")
+    _bottom_drag_schemes = ("linear", "implicit", "explicit")
+    _coriolis_schemes = ("f-plane", "beta-plane", "full")
+    _integration_schemes = ("AB1", "AB2", "AB3")
+    _advection_schemes = ("C2", "U3", "VI", "AH")
+
     # inherit BaseModel class
     def __init__(self, grid: CGrid, constituents: list = [], **kwargs):
         # default keyword arguments
@@ -412,10 +418,14 @@ class ForwardModel(BaseModel):
             self._record[0] = float(self.t)
         self._record[1] = float(self.t)
 
-    def analyze(self, currents: bool = False) -> xr.DataTree:
+    def solve(self, currents: bool = False) -> xr.DataTree:
         """
         Calculate the harmonic constants for each constituent from
         the accumulated model states
+
+        Unlike :py:meth:`doodson.BaseModel.solve`, the solutions are from
+        the harmonic analysis of the time-domain run, and include the
+        effects of the nonlinear terms and quadratic bottom drag
 
         Parameters
         ----------
