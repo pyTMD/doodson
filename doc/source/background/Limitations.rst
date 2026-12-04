@@ -26,7 +26,8 @@ Self-Attraction and Loading
 
 Bottom Drag and Viscosity
     :ref:`Bottom drag <bottom-drag>` is either linear, with a coefficient derived from a characteristic velocity (``u_rms``), or quadratic with a non-dimensional coefficient (``c_drag``).
-    The frequency-domain solutions (``BaseModel.solve``) are linear, so they include bottom drag only with ``bottom_drag="linear"``.
+    The frequency-domain solutions (``BaseModel.solve``) are linear, and only use linear drag.
+    Quadratic drag is only available when time stepping with ``ForwardModel``.
     The linear drag coefficients can be updated iteratively from the model currents with ``BaseModel.linearized_drag``.
 
     Horizontal eddy viscosity (``nu``) is a constant.
