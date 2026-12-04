@@ -439,7 +439,7 @@ class ForwardModel(BaseModel):
             complex elevations and transports for each constituent
         """
         # raise error if forward model has no recorded states
-        if self.__count__ == 0:
+        if getattr(self, "__count__", 0) == 0:
             raise ValueError("No model states have been accumulated")
         # number of constituents
         nc = len(self.constituents)
