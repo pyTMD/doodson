@@ -13,31 +13,39 @@ The information is organized into separate sections, which can be read in any or
 
     .. grid-item-card::  Finite Differences
       :text-align: center
-      :link: ./Finite-Differences.html
+      :link: Finite-Differences
+      :link-type: doc
 
       :material-outlined:`grid_on;5em`
 
     .. grid-item-card::  Numerical Methods
       :text-align: center
-      :link: ./Numerical-Methods.html
+      :link: Numerical-Methods
+      :link-type: doc
 
       :material-outlined:`calculate;5em`
 
     .. grid-item-card::  Overtides
       :text-align: center
-      :link: ./Overtides.html
+      :link: Overtides
+      :link-type: doc
 
       :material-outlined:`tsunami;5em`
 
     .. grid-item-card::  Assumptions & Limitations
       :text-align: center
-      :link: ./Limitations.html
+      :link: Limitations
+      :link-type: doc
 
       :material-outlined:`report;5em`
 
+.. grid:: 2 2 4 4
+    :padding: 0
+
     .. grid-item-card::  Glossary
       :text-align: center
-      :link: ./Glossary.html
+      :link: Glossary
+      :link-type: doc
 
       :material-outlined:`format_list_bulleted;5em`
 
