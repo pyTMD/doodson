@@ -6,7 +6,7 @@ Management utilities for auxiliary files
 
 `Source code`__
 
-.. __: https://github.com/pyTMD/pyTMD/blob/main/doodson/utilities.py
+.. __: https://github.com/pyTMD/doodson/blob/main/doodson/utilities.py
 
 General Methods
 ===============

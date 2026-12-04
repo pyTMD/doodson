@@ -21,17 +21,20 @@ Examples
     .. grid-item-card:: Forward Model Example
       :text-align: center
       :img-top: ../_assets/demo_forward_model.png
-      :link: ../notebooks/Demo-Forward-Model.html
+      :link: ../notebooks/Demo-Forward-Model
+      :link-type: doc
       :link-alt: Simulates and animates the tides of an idealized basin
 
     .. grid-item-card:: Rotated Transports
       :text-align: center
       :img-top: ../_assets/demo_rotated_transports.png
-      :link: ../notebooks/Demo-Rotated-Transports.html
+      :link: ../notebooks/Demo-Rotated-Transports
+      :link-type: doc
       :link-alt: Converts model transports to eastward and northward components
 
     .. grid-item-card:: Wetting and Drying
       :text-align: center
       :img-top: ../_assets/demo_wetting_drying.png
-      :link: ../notebooks/Demo-Wetting-Drying.html
+      :link: ../notebooks/Demo-Wetting-Drying
+      :link-type: doc
       :link-alt: Simulates moving shorelines in a parabolic canal
