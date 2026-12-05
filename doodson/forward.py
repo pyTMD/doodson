@@ -125,6 +125,8 @@ class ForwardModel(BaseModel):
         - ``'AB1'``: first-order Adams-Bashforth (forward Euler)
         - ``'AB2'``: second-order Adams-Bashforth
         - ``'AB3'``: third-order Adams-Bashforth
+        - ``'PC'``: second-order Adams-Bashforth predictor with a
+          trapezoidal corrector
     wetting_drying: bool, default False
         allow cells to wet and dry (requires ``finite_amplitude``)
 
@@ -140,7 +142,7 @@ class ForwardModel(BaseModel):
     _boundary_schemes = ("clamped", "radiative")
     _bottom_drag_schemes = ("linear", "implicit", "explicit")
     _coriolis_schemes = ("f-plane", "beta-plane", "full")
-    _integration_schemes = ("AB1", "AB2", "AB3")
+    _integration_schemes = ("AB1", "AB2", "AB3", "PC")
     _advection_schemes = ("C2", "U3", "VI", "AH")
 
     # inherit BaseModel class
@@ -454,14 +456,61 @@ class ForwardModel(BaseModel):
     def step(self):
         """Calculate the fields at the next time step"""
         t0, t1 = self.t, self.t + self.dt
-        # right-hand side using values at previous time step
-        b = self.rhs @ self._s
-        b += (self.dt / 2.0) * (self.forcing(t0) + self.forcing(t1))
+        # right-hand side of the linear terms using values at the
+        # previous time step
+        b0 = self.rhs @ self._s
+        b0 += (self.dt / 2.0) * (self.forcing(t0) + self.forcing(t1))
+        # dry cells and state at the start of the time step
+        if self.wetting_drying:
+            s0 = self._s.copy()
+            dry = self._dry_cells(self.state)
+        else:
+            s0 = None
+            dry = None
         # add the explicit nonlinear terms
         if self.is_nonlinear:
             # integrate non-linear terms using Adams-Bashforth
             N = self.integrate()
-            b += self.dt * N
+            b = b0 + self.dt * N
+        else:
+            b = b0.copy()
+        # solve for the state at the next time step
+        self._advance(b, t0, t1, s0, dry)
+        # trapezoidal corrector with the nonlinear terms at the
+        # beginning and the (predicted) end of the time step
+        if self.is_nonlinear and self.integration_scheme.upper() == "PC":
+            N1 = self._explicit_terms(self.state, t1)
+            b = b0 + (self.dt / 2.0) * (self._N[1] + N1)
+            self._advance(b, t0, t1, s0, dry)
+        # add time step
+        self.t = t1
+        return self
+
+    def _advance(
+        self,
+        b: np.ndarray,
+        t0: float,
+        t1: float,
+        s0: np.ndarray | None = None,
+        dry: np.ndarray | None = None,
+    ):
+        """
+        Solve for the state at the end of the time step
+
+        Parameters
+        ----------
+        b: np.ndarray
+            right-hand side of the implicit system (without the
+            open boundary conditions)
+        t0: float
+            time at the start of the time step (s)
+        t1: float
+            time at the end of the time step (s)
+        s0: np.ndarray or None, default None
+            state at valid nodes at the start of the time step
+        dry: np.ndarray or None, default None
+            dry cells at the start of the time step
+        """
         # enforce the boundary conditions at the next time step
         if self.has_radiative:
             # radiation toward the external elevations (Crank-Nicolson)
@@ -469,10 +518,6 @@ class ForwardModel(BaseModel):
             b[self._iob_state] += (self.dt / 2.0) * self._gamma * ob
         elif self.has_ob:
             b[self._iob_state] = self.boundary(t1)
-        # dry cells and state at the start of the time step
-        if self.wetting_drying:
-            s0 = self._s.copy()
-            dry = self._dry_cells(self.state)
         # solve for the state at the next time step
         self._s = self.solver(b)
         # apply the quadratic bottom drag with a split-implicit step
@@ -481,8 +526,6 @@ class ForwardModel(BaseModel):
         # block transports leaving dry cells
         if self.wetting_drying:
             self._adjust_state(b, s0, dry)
-        # add time step
-        self.t = t1
         return self
 
     def _dry_cells(self, state: np.ndarray) -> np.ndarray:
@@ -566,14 +609,20 @@ class ForwardModel(BaseModel):
             raise ValueError("No model states have been accumulated")
         return (self._wet / self.__count__).reshape(self.shape)
 
-    def integrate(self):
+    def _explicit_terms(self, state: np.ndarray, t: float) -> np.ndarray:
         """
-        Explicit integration of non-linear terms using an Adams-Bashforth
-        time stepping scheme :cite:p:`Durran:1991ct`
+        Nonlinear terms at valid nodes for a state at a given time
+
+        Parameters
+        ----------
+        state: np.ndarray
+            complete state vector
+        t: float
+            time (seconds)
         """
         # forcing potential elevations
         if self.finite_amplitude:
-            potential = self.potential_elevation(self.t)
+            potential = self.potential_elevation(t)
         else:
             potential = None
         # critical depth for wetting and drying
@@ -582,8 +631,8 @@ class ForwardModel(BaseModel):
         else:
             critical_depth = None
         # get non-linear terms for state
-        N = self._nonlinear_terms(
-            self.state,
+        return self._nonlinear_terms(
+            state,
             potential=potential,
             finite_amplitude=self.finite_amplitude,
             advection=self.advection,
@@ -591,14 +640,25 @@ class ForwardModel(BaseModel):
             advection_scheme=self.advection_scheme,
             critical_depth=critical_depth,
         )[self.imask]
+
+    def integrate(self):
+        """
+        Explicit integration of non-linear terms using an Adams-Bashforth
+        time stepping scheme :cite:p:`Durran:1991ct`
+
+        The ``'PC'`` scheme uses the second-order Adams-Bashforth
+        scheme for the predictor step
+        """
+        N = self._explicit_terms(self.state, self.t)
+        scheme = self.integration_scheme.upper()
         # integrate using Adams-Bashforth
-        if self.integration_scheme.upper() == "AB1" or self._N[1] is None:
+        if scheme == "AB1" or self._N[1] is None:
             # Euler first step
             psi = N
-        elif self.integration_scheme.upper() == "AB2" or self._N[0] is None:
+        elif scheme in ("AB2", "PC") or self._N[0] is None:
             # Two-step Adams-Bashforth
             psi = (3.0 * N - self._N[1]) / 2.0
-        elif self.integration_scheme.upper() == "AB3":
+        elif scheme == "AB3":
             # Three-step Adams-Bashforth
             psi = (23.0 * N - 16.0 * self._N[1] + 5.0 * self._N[0]) / 12.0
         else:
