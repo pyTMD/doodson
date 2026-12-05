@@ -458,8 +458,8 @@ class ForwardModel(BaseModel):
         t0, t1 = self.t, self.t + self.dt
         # right-hand side of the linear terms using values at the
         # previous time step
-        b0 = self.rhs @ self._s
-        b0 += (self.dt / 2.0) * (self.forcing(t0) + self.forcing(t1))
+        b = self.rhs @ self._s
+        b += (self.dt / 2.0) * (self.forcing(t0) + self.forcing(t1))
         # dry cells and state at the start of the time step
         if self.wetting_drying:
             s0 = self._s.copy()
@@ -467,13 +467,14 @@ class ForwardModel(BaseModel):
         else:
             s0 = None
             dry = None
+        # copy the right-hand side for the predictor-corrector scheme
+        if self.is_nonlinear and self.integration_scheme.upper() == "PC":
+            b0 = b.copy()
         # add the explicit nonlinear terms
         if self.is_nonlinear:
             # integrate non-linear terms using Adams-Bashforth
             N = self.integrate()
-            b = b0 + self.dt * N
-        else:
-            b = b0.copy()
+            b += self.dt * N
         # solve for the state at the next time step
         self._advance(b, t0, t1, s0, dry)
         # trapezoidal corrector with the nonlinear terms at the

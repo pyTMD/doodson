@@ -66,6 +66,43 @@ def test_predictor_corrector(bottom_drag):
     assert diff < 0.05 * scale
 
 
+def test_predictor_corrector_average():
+    """
+    Test that the corrector uses the trapezoidal average of the
+    nonlinear terms at the beginning and (predicted) end of a step
+    """
+    rng = np.random.default_rng(42)
+
+    def _model(scheme, terms):
+        g, ob = _shelf_basin()
+        f = doodson.ForwardModel(
+            g,
+            ["m2"],
+            ob=ob,
+            dt=300.0,
+            ramp=86400.0,
+            advection=True,
+            bottom_drag="linear",
+            integration_scheme=scheme,
+        )
+        f.initialize(ob={"m2": np.where(ob, 1.0 + 0.0j, 0.0j)})
+        # replace the nonlinear terms with a deterministic sequence
+        sequence = iter(terms)
+        f._explicit_terms = lambda state, t: next(sequence)
+        return f
+
+    # nonlinear terms at the beginning and predicted end of the step
+    n = _model("AB1", [])._s.size
+    N0, N1 = 1e-3 * rng.standard_normal((2, n))
+    # predictor-corrector step
+    pc = _model("PC", [N0, N1]).step()
+    # single steps with the beginning terms and the average
+    predictor = _model("AB1", [N0]).step()
+    average = _model("AB1", [(N0 + N1) / 2.0]).step()
+    assert np.allclose(pc._s, average._s, rtol=1e-12, atol=1e-15)
+    assert not np.allclose(pc._s, predictor._s)
+
+
 def test_predictor_corrector_linear():
     """Test that the corrector is skipped without nonlinear terms"""
     ab2 = _run("AB2", nsteps=50, advection=False, finite_amplitude=False)

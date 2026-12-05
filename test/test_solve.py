@@ -56,7 +56,26 @@ def test_frequency_kappa():
 def test_forward_solve():
     """Test that forward model solutions are from the harmonic analysis"""
     g, ob = _shallow_basin()
-    f = doodson.ForwardModel(g, ["m2"], ob=ob, dt=300.0)
+    # boundary elevations with a known amplitude and phase
+    zob = {"m2": np.where(ob, 0.5 * np.exp(-1j * np.deg2rad(30.0)), 0.0j)}
+    kwargs = dict(ob=ob, astronomical=False, kappa=1e-4)
+    f = doodson.ForwardModel(
+        g, ["m2"], dt=300.0, ramp=86400.0, bottom_drag="linear", **kwargs
+    )
+    f.initialize(ob=zob)
     # no states have been accumulated before time stepping
     with pytest.raises(ValueError, match="No model states"):
         f.solve()
+    # spin up and record four days
+    steps = int(4 * 86400 / f.dt)
+    f.run(steps)
+    f.run(steps, record=True)
+    z = f.solve()["z"]["m2"].values
+    # harmonic analysis recovers the clamped boundary elevations
+    assert np.allclose(z[ob], zob["m2"][ob], atol=1e-6)
+    # and the interior matches the frequency-domain solution
+    m = doodson.BaseModel(g, ["m2"], **kwargs)
+    expected = m.solve(ob=zob)["z"]["m2"].values
+    valid = np.isfinite(expected) & ~ob
+    scale = np.max(np.abs(expected[valid]))
+    assert np.max(np.abs(z[valid] - expected[valid])) < 0.01 * scale
