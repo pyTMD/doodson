@@ -15,7 +15,7 @@ You will be recognized for your work by being listed as one of the [project cont
 1) Fixing typographical or coding errors
 2) Submitting bug reports or feature requests through the use of [GitHub issues](https://github.com/pyTMD/doodson/issues)
 3) Improving documentation and testing
-4) Sharing use cases and examples (such as Jupyter Notebooks)
+4) Sharing use cases and examples (such as [Jupyter Notebooks](https://doodson.readthedocs.io/en/latest/user_guide/Examples.html#examples))
 5) Providing code for everyone to use
 
 ## Requesting a Feature
@@ -58,7 +58,7 @@ Submitted code goes through the pull request process for [continuous integration
 
 ### Adding Examples
 
-Examples may be in the form of executable scripts or interactive Jupyter Notebooks.
+Examples may be in the form of executable scripts or interactive [Jupyter Notebooks](https://doodson.readthedocs.io/en/latest/user_guide/Examples.html#examples).
 Fully working (but unrendered) examples should be submitted with the same steps as above.
 Many examples can be rendered when the project documentation is built on [Read the Docs](https://about.readthedocs.com/).
 

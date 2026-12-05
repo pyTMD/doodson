@@ -75,7 +75,7 @@ Time Stepping
 =============
 
 Nonlinear Terms
-    The :ref:`nonlinear terms <nonlinear-terms>` (momentum advection, finite amplitude terms and explicit quadratic drag) are integrated explicitly with an :ref:`Adams-Bashforth scheme <adams-bashforth>`, so the time step is limited by the advective :term:`Courant number <Courant Number>`.
+    The :ref:`nonlinear terms <nonlinear-terms>` (momentum advection, finite amplitude terms and explicit quadratic drag) are integrated with an :ref:`explicit scheme <explicit-integration>`, so the time step is limited by the advective :term:`Courant number <Courant Number>`.
     The limit is most restrictive in thin water columns with strong currents, and decreases with the grid spacing.
     Unstable runs typically first grow in shallow regions and beneath thin ice shelf cavities.
 

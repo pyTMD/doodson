@@ -226,10 +226,16 @@ For the momentum advection, the normal fluxes, :math:`U^2/D` and :math:`V^2/D`, 
 At open boundary cells, only the interior faces are used.
 The cross fluxes, :math:`UV/D`, are calculated at the cell corners, using the average total depth of the neighboring wet cells, and are differenced to the :math:`U` nodes in the :math:`y` direction and the :math:`V` nodes in the :math:`x` direction.
 
-.. _adams-bashforth:
+.. _explicit-integration:
+
+Explicit Integration
+--------------------
+
+The nonlinear terms are not included in the factorized matrix, and are integrated explicitly with the time step of the linear terms.
+The integration scheme is set with ``integration_scheme``.
 
 Adams-Bashforth
----------------
+^^^^^^^^^^^^^^^
 
 The nonlinear terms are evaluated with the state and forcing potential at the previous time step, and are added to the right-hand side of :ref:`Equation 2.5 <eq:2.5>` as :math:`\Delta t\,\boldsymbol{\psi}^{n}`.
 The terms are integrated with an Adams-Bashforth scheme of first, second or third order (``AB1``, ``AB2`` or ``AB3``) :cite:p:`Durran:1991ct`:
@@ -247,11 +253,27 @@ The terms are integrated with an Adams-Bashforth scheme of first, second or thir
 
 The first time steps use the lower-order schemes until the previous terms are available.
 
+Predictor-Corrector
+^^^^^^^^^^^^^^^^^^^
+
+With the predictor-corrector scheme (``PC``), each time step is solved twice :cite:p:`Shchepetkin:2005eh`.
+The predictor is the second-order Adams-Bashforth step, which gives a provisional state :math:`\tilde{\mathbf{s}}^{n+1}`.
+The nonlinear terms are then evaluated with the provisional state and the forcing potential at the end of the time step, :math:`\tilde{\mathbf{N}}^{n+1}`, and the time step is solved again with the trapezoidal average of the terms:
+
+.. math::
+    :label: 2.15
+    :name: eq:2.15
+
+    \boldsymbol{\psi}^{n} = \frac{1}{2}\left(\mathbf{N}^{n} + \tilde{\mathbf{N}}^{n+1}\right)
+
+The trapezoidal average is roughly consistent with the Crank-Nicolson treatment of the linear terms.
+The boundary conditions, the :ref:`implicit drag <implicit-drag>` and the wetting and drying adjustments (``wetting_drying``) are applied after both solves.
+
 .. warning::
 
     Unlike the linear terms, the explicit nonlinear terms are limited by stability.
     The time step needs to be short enough that the currents do not cross a grid cell in a single step, :math:`|u|\Delta t \ll \Delta x`.
-    The second-order scheme is weakly unstable for purely oscillatory terms, while the third-order scheme is stable for sufficiently short time steps :cite:p:`Durran:1991ct`.
+    The second-order Adams-Bashforth scheme is weakly unstable for purely oscillatory terms, while the third-order scheme is stable for sufficiently short time steps :cite:p:`Durran:1991ct`.
 
 .. _forward-harmonic-analysis:
 
@@ -262,16 +284,16 @@ Harmonic constants can be estimated from a time-domain run without having to sto
 While recording, the normal equations are accumulated at each time step for a set of basis functions: a constant, and the real and imaginary parts of the :ref:`phase factor <eq:2.6>` for each constituent:
 
 .. math::
-    :label: 2.15
-    :name: eq:2.15
+    :label: 2.16
+    :name: eq:2.16
 
     \mathbf{s}(t) \approx \mathbf{a}_0 + \sum_k\left(\mathbf{a}_k\,\mathrm{Re}\left[p_k(t)\right] + \mathbf{b}_k\,\mathrm{Im}\left[p_k(t)\right]\right)
 
 The least-squares coefficients are converted to harmonic constants following the :ref:`harmonic convention <harmonic-convention>`:
 
 .. math::
-    :label: 2.16
-    :name: eq:2.16
+    :label: 2.17
+    :name: eq:2.17
 
     \hat{\mathbf{s}}_k = \mathbf{a}_k - i\,\mathbf{b}_k
 

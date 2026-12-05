@@ -91,7 +91,7 @@ Time-Domain Solutions
 
 The time-domain :py:class:`doodson.ForwardModel` generates the overtides and compound tides directly when the nonlinear terms are included (``advection``, ``finite_amplitude``, and ``bottom_drag='implicit'`` or ``'explicit'``).
 To estimate the harmonic constants of the overtides, the overtides are added to the list of model constituents along with the parent constituents.
-Only the parent constituents are forced by the astronomical potential, but all of the constituents are included as basis functions in the :ref:`harmonic analysis <eq:2.15>`.
+Only the parent constituents are forced by the astronomical potential, but all of the constituents are included as basis functions in the :ref:`harmonic analysis <eq:2.16>`.
 
 Record Length
 -------------
