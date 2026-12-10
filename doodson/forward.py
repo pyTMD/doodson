@@ -758,6 +758,9 @@ class ForwardModel(BaseModel):
     def __validate__(self):
         """Check if class inputs are appropriate"""
         super().__validate__()
+        # validate forward model inputs
+        assert isinstance(self.advection, bool)
+        assert isinstance(self.finite_amplitude, bool)
         # check integration scheme
         if self.is_nonlinear:
             assert isinstance(self.integration_scheme, str)

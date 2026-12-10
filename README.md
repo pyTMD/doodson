@@ -85,6 +85,11 @@ It is not sponsored or maintained by the Universities Space Research Association
 The software is provided here for your convenience but *with no guarantees whatsoever*.
 It should not be used for coastal navigation or any application that may risk life or property.
 
+## Contributing
+
+This project contains work and contributions from the [scientific community](./CONTRIBUTORS.md).
+If you would like to contribute to the project, please have a look at the [contribution guidelines](./CONTRIBUTING.md), [open issues](https://github.com/pyTMD/doodson/issues) and [discussions board](https://github.com/pyTMD/doodson/discussions).
+
 ## Credits
 
 The OSU Tidal Inversion Software ([OTIS](https://www.tpxo.net/otis)) was developed by Lana Erofeeva and Gary Egbert ([copyright OSU](https://www.tpxo.net/tpxo-products-and-registration)).
