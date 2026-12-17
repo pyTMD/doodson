@@ -14,8 +14,8 @@ It is created with the intent to estimate ocean tide constituents via hydrodynam
     <td><b>Tests:</b></td>
     <td>
         <a href="https://doodson.readthedocs.io/en/latest/?badge=latest" alt="Documentation Status"><img src="https://readthedocs.org/projects/doodson/badge/?version=latest"></a>
-        <a href="https://github.com/pyTMD/doodson/actions/workflows/python-request.yml" alt="Build"><img src="https://github.com/pyTMD/doodson/actions/workflows/python-request.yml/badge.svg"></a>
-        <a href="https://github.com/pyTMD/doodson/actions/workflows/ruff-format.yml" alt="Ruff"><img src="https://github.com/pyTMD/doodson/actions/workflows/ruff-format.yml/badge.svg"></a>
+        <a href="https://github.com/pyTMD/doodson/actions/workflows/pytest-build.yml" alt="Build"><img src="https://github.com/pyTMD/doodson/actions/workflows/pytest-build.yml/badge.svg"></a>
+        <a href="https://github.com/pyTMD/doodson/actions/workflows/style-check.yml" alt="Ruff"><img src="https://github.com/pyTMD/doodson/actions/workflows/style-check.yml/badge.svg"></a>
     </td>
   </tr>
   <tr>
