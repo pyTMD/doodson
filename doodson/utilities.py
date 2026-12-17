@@ -10,7 +10,6 @@ UPDATE HISTORY:
 
 from __future__ import annotations
 
-import inspect
 import pathlib
 
 __all__ = ["get_data_path"]
@@ -27,7 +26,7 @@ def get_data_path(relpath: list | str | pathlib.Path):
         Relative path
     """
     # current file path
-    filename = inspect.getframeinfo(inspect.currentframe()).filename
+    filename = __file__
     filepath = pathlib.Path(filename).absolute().parent
     if isinstance(relpath, list):
         # use *splat operator to extract from list

@@ -420,7 +420,10 @@ class ForwardModel(BaseModel):
             self._record[0] = float(self.t)
         self._record[1] = float(self.t)
 
-    def solve(self, currents: bool = False) -> xr.DataTree:
+    def solve(  # ty: ignore[incompatible-method-override]
+        self,
+        currents: bool = False,
+    ) -> xr.DataTree:
         """
         Calculate the harmonic constants for each constituent from
         the accumulated model states
@@ -525,7 +528,7 @@ class ForwardModel(BaseModel):
         if self.bottom_drag.lower() == "implicit":
             self._s *= self._drag_damping()
         # block transports leaving dry cells
-        if self.wetting_drying:
+        if self.wetting_drying and (s0 is not None) and (dry is not None):
             self._adjust_state(b, s0, dry)
         return self
 
@@ -705,8 +708,9 @@ class ForwardModel(BaseModel):
         if self.wetting_drying:
             attributes["critical_depth"] = float(self.critical_depth)
         # model time zero in Modified Julian Days
-        if getattr(self, "epoch", None) is not None:
-            attributes["epoch"] = float(self.epoch)
+        epoch = getattr(self, "epoch", None)
+        if epoch is not None:
+            attributes["epoch"] = float(epoch)
         # model times of the states used in the harmonic analysis
         if getattr(self, "__count__", 0) > 0:
             attributes["analysis_start"] = self._record[0]

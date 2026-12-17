@@ -130,13 +130,15 @@ class CGrid:
 
     def __init__(self, **kwargs):
         # set initial attributes
-        self.extent = [None, None, None, None]
-        self.spacing = [None, None]
+        self.extent: list | tuple | np.ndarray = [None, None, None, None]
+        self.spacing: list | tuple | np.ndarray = [None, None]
         # set the spatial projection reference information
         crs = kwargs.get("crs", 4326)
         self.crs = pyproj.CRS.from_user_input(crs)
         # get geodetic parameters
         geod = self.crs.get_geod()
+        if geod is None:
+            raise ValueError(f"Unable to get the ellipsoid for {self.crs.name}")
         self.a_axis = geod.a
         self.flat = geod.f
         self.ecc1 = np.sqrt(geod.es)
@@ -213,6 +215,7 @@ class CGrid:
 
         # get PROJ4 parameters for dataset projection
         crs = self.crs.to_dict()
+        lat_ts = crs.get("lat_ts")
         # Get the latitude and longitude of grid cells
         longitude, latitude = self.get_latlon(x, y)
         # calculate areas based on the coordinate reference system
@@ -241,13 +244,13 @@ class CGrid:
             # convert the step sizes to meters
             dy = M * dth
             dx = N * np.sin(th) * dlmda
-        elif self.is_stereographic and crs.get("lat_ts") is not None:
+        elif self.is_stereographic and lat_ts is not None:
             # stereographic projection
             # latitude of true scale for the scaling factors
             ps_scale = scale_factors(
                 latitude,
                 flat=self.flat,
-                reference_latitude=crs.get("lat_ts"),
+                reference_latitude=lat_ts,
                 metric="distance",
             )
             # calculate the step sizes in meters
@@ -765,10 +768,8 @@ class BaseModel:
         # model parameters and constants
         # load tide and self attraction scaling factor
         self.beta = 0.10
-        # self-attraction and loading elevations for each constituent
-        self.sal = None
         # treatment of bottom drag
-        kwargs.setdefault("bottom_drag", "linear")
+        self.bottom_drag = "linear"
         # non-dimensional quadratic bottom drag coefficient
         # ranges from 0.0025 to 0.003 [Bowden and Fairbairn, 1952]
         self.c_drag = 0.003
@@ -786,8 +787,6 @@ class BaseModel:
         self.lat_0 = None
         # include astronomical forcing
         self.astronomical = True
-        # open boundary mask
-        self.ob = None
         # open boundary condition
         self.boundary_condition = "clamped"
         # time step
@@ -796,15 +795,16 @@ class BaseModel:
         for key, val in kwargs.items():
             setattr(self, key, val)
         # parse the self-attraction and loading elevations
-        self.sal = self._self_attraction_loading(self.sal)
+        self.sal = self._self_attraction_loading(kwargs.get("sal"))
         # SAL elevations replace the beta scaling unless set explicitly
         if self.has_sal and ("beta" not in kwargs):
             self.beta = 0.0
         # set default open boundary mask
-        if self.ob is None:
-            self.ob = np.zeros(self.shape, dtype=bool)
+        ob = kwargs.get("ob")
+        if ob is None:
+            ob = np.zeros(self.shape, dtype=bool)
         # fix open boundary mask with grid elevation mask
-        ob = self.grid._organize(self.ob, "Open boundary mask", bool)
+        ob = self.grid._organize(ob, "Open boundary mask", bool)
         self.ob = ob & self.grid.mask_z.astype(bool)
         # validate inputs
         self.__validate__()
@@ -872,7 +872,7 @@ class BaseModel:
             # (phase constants) and the associated Legendre functions
             amplitude = norm * dfactor * sign * Hs1
             # angular frequency from the Doodson coefficients
-            (omega,) = pyTMD.constituents.frequency(c, **kwargs)
+            (omega,) = pyTMD.constituents.frequency([c], **kwargs)
             # no time dependence of astronomical forcing
             ph = 0.0
             # body tide Love numbers for degree
@@ -1063,24 +1063,24 @@ class BaseModel:
         mask = self.grid.mask_z.flatten().astype(bool)
         return np.mean(theta[mask]) if np.any(mask) else np.mean(theta)
 
-    def _f(self, theta: np.ndarray):
+    def _f(self, theta: float | np.ndarray):
         """Coriolis parameter at colatitudes
 
         Parameters
         ----------
-        theta: np.ndarray
+        theta: float or np.ndarray
             Colatitude (radians)
         """
         return 2.0 * self.grid.Omega * np.cos(theta)
 
-    def _rossby(self, theta: np.ndarray):
+    def _rossby(self, theta: float | np.ndarray):
         r"""Rossby (\ |beta|\) parameter at colatitudes
 
         .. |beta|    unicode:: U+03B2 .. GREEK SMALL LETTER BETA
 
         Parameters
         ----------
-        theta: np.ndarray
+        theta: float or np.ndarray
             Colatitude (radians)
         """
         return 2.0 * self.grid.Omega * np.sin(theta) / self.grid.rad_e
@@ -1808,18 +1808,17 @@ class BaseModel:
         if not self.has_ob:
             return b
         # external elevations at open boundary nodes
+        zb: float | np.ndarray = 0.0
         if ob is not None:
             name = f"{c} open boundary elevations"
-            ob = self.grid._organize(ob, name, dtype=np.complex128)
-            ob = ob.flatten()[self._iob]
-        else:
-            ob = 0.0
+            zb = self.grid._organize(ob, name, dtype=np.complex128)
+            zb = zb.flatten()[self._iob]
         if self.has_radiative:
             # radiation of the difference from the external elevations
-            b[self._iob_state] += self._radiation[self._iob] * ob
+            b[self._iob_state] += self._radiation[self._iob] * zb
         else:
             # prescribed elevations
-            b[self._iob_state] = ob
+            b[self._iob_state] = zb
         return b
 
     def solve(
@@ -1908,8 +1907,8 @@ class BaseModel:
         for c in dtree["z"].ds.data_vars:
             if c in ("bathymetry", "mask"):
                 continue
-            U = np.nan_to_num(dtree["U"][c].values)
-            V = np.nan_to_num(dtree["V"][c].values)
+            U = np.nan_to_num(dtree["U"][str(c)].values)
+            V = np.nan_to_num(dtree["V"][str(c)].values)
             # average transports to zeta nodes
             mode = "wrap" if self.grid.is_global else "constant"
             Ue = np.pad(U, ((0, 0), (0, 1)), mode=mode)
